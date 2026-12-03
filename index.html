@@ -501,10 +501,11 @@
       </div>
     </div>
     <div id="rightBottom">
-      <div class="rp-title">🔍 快捷查询</div>
-      <div class="search-row">
-        <input id="amapInput" placeholder="搜地点 / 酒店">
-        <button id="amapBtn">高德地图</button>
+      <div class="rp-title">🔍 搜索地点（点结果直接加入当前天）</div>
+      <div class="search-row" style="position:relative;">
+        <input id="amapInput" placeholder="输入地点名，如：长隆欢乐世界" autocomplete="off">
+        <div class="sug-list" id="rsSug" style="top:100%;"></div>
+        <button id="amapBtn" title="在高德网页打开搜索">网页搜</button>
       </div>
       <div class="link-grid">
         <div class="link-card" data-url="https://www.12306.cn">
@@ -2444,13 +2445,69 @@ document.getElementById('hOk').addEventListener('click', function () {
   tip('已设置住宿：' + name);
 });
 
-// ==================== 右侧搜索 ====================
+// ==================== 右侧搜索（站内联想，直接加入行程） ====================
+var rsSug = document.getElementById('rsSug');
+var rsInput = document.getElementById('amapInput');
+var rsTimer = null;
+
+rsInput.addEventListener('input', function () {
+  clearTimeout(rsTimer);
+  var kw = rsInput.value.trim();
+  if (!kw) { rsSug.style.display = 'none'; return; }
+  if (!placeSearch) {
+    rsSug.innerHTML = '<div class="sug-empty">地图未加载，无法联想。可直接点「网页搜」或者用「＋添加→地点」</div>';
+    rsSug.style.display = 'block';
+    return;
+  }
+  rsTimer = setTimeout(function () {
+    searchPlace(kw).then(function (pois) {
+      if (rsInput.value.trim() !== kw) return;
+      rsSug.innerHTML = '';
+      if (!pois.length) {
+        rsSug.innerHTML = '<div class="sug-empty">没找到，试试其他关键词</div>';
+        rsSug.style.display = 'block';
+        return;
+      }
+      pois.forEach(function (poi) {
+        var item = document.createElement('div');
+        item.className = 'sug-item';
+        var addrText = (typeof poi.address === 'string' ? poi.address : '') || ((poi.pname || '') + (poi.cityname || '') + (poi.adname || ''));
+        item.innerHTML = '<div class="s-name">' + poi.name + '</div><div class="s-addr">' + addrText + '</div>';
+        item.addEventListener('click', function () {
+          if (!canEdit()) { tip('你没有编辑权限', 2000); rsSug.style.display = 'none'; return; }
+          var stop = {
+            id: uid(), type: 'place', name: poi.name, address: addrText,
+            duration: 60, detail: '', transport: null,
+            lat: poi.location.getLat(), lng: poi.location.getLng()
+          };
+          var t = addStop(stop);
+          rsSug.style.display = 'none';
+          rsInput.value = '';
+          if (t >= 0) {
+            tip('已加入第 ' + (t + 1) + ' 天：' + poi.name);
+            activeTab = 'trip';
+            selDay = t;
+            renderAll();
+          }
+        });
+        rsSug.appendChild(item);
+      });
+      rsSug.style.display = 'block';
+    });
+  }, 350);
+});
+rsInput.addEventListener('blur', function () {
+  setTimeout(function () { rsSug.style.display = 'none'; }, 200);
+});
+rsInput.addEventListener('keydown', function (e) {
+  if (e.key === 'Enter') {
+    var kw = rsInput.value.trim();
+    if (kw) window.open('https://www.amap.com/search?query=' + encodeURIComponent(kw), '_blank');
+  }
+});
 document.getElementById('amapBtn').addEventListener('click', function () {
   var kw = document.getElementById('amapInput').value.trim();
   window.open('https://www.amap.com/search?query=' + encodeURIComponent(kw || ''), '_blank');
-});
-document.getElementById('amapInput').addEventListener('keydown', function (e) {
-  if (e.key === 'Enter') document.getElementById('amapBtn').click();
 });
 
 // ==================== 页签 ====================
