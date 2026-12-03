@@ -1016,6 +1016,10 @@ var walkingSvc = null;
 var ridingSvc = null;
 var transferSvc = null;
 var routeCache = {}; // stopAId+'_'+stopBId -> { path:[ [lng,lat],... ] }
+var dragSrcIdx = -1;
+function clearDragHints() {
+  document.querySelectorAll('.stop-card').forEach(function (c) { c.style.borderColor = ''; });
+}
 var routeLines = [];
 
 function loadAMap() {
@@ -1211,6 +1215,43 @@ function renderMap() {
     map.setZoomAndCenter(13, pts[0]);
   } else if (overlays.length > 1) {
     map.setFitView(overlays, false, [50, 50, 50, 50]);
+  }
+}
+
+// 自动为当前天所有相邻站点补路线
+var routePending = {};
+var routeFail = {};
+function ensureAutoRoutes(day) {
+  if (!amapReady || !canEdit()) return;
+  if (!day || !day.stops) return;
+  for (var i = 0; i < day.stops.length - 1; i++) {
+    var a = day.stops[i], b = day.stops[i + 1];
+    if (a.lat == null || a.lng == null || b.lat == null || b.lng == null) continue;
+    var key = a.id + '_' + b.id;
+    if (routeCache[key] || routePending[key] || routeFail[key]) continue;
+    // 没设交通方式时默认驾车
+    if (!a.transport) a.transport = { mode: 'drive', minutes: 0, cost: null, paidBy: '' };
+    if (!a.transport.mode) a.transport.mode = 'drive';
+    routePending[key] = true;
+    (function (stopA, stopB, k, mode) {
+      planRoute(mode, [stopA.lng, stopA.lat], [stopB.lng, stopB.lat]).then(function (res) {
+        delete routePending[k];
+        if (!res) { routeFail[k] = true; return; }
+        routeCache[k] = res.path;
+        var days = getDays();
+        var d = days[selDay];
+        if (!d) return;
+        var sa = d.stops.find(function (s) { return s.id === stopA.id; });
+        if (sa && sa.transport) {
+          sa.transport.minutes = res.durationMin;
+          if (res.cost != null && (sa.transport.cost == null || sa.transport.cost === '')) {
+            sa.transport.cost = res.cost;
+          }
+        }
+        updateDay(selDay, d);
+        renderAll();
+      });
+    })(a, b, key, a.transport.mode);
   }
 }
 
@@ -1620,6 +1661,47 @@ function makeStopCard(day, stop, idx) {
   var num = document.createElement('div');
   num.className = 'stop-num t-' + stop.type;
   num.textContent = idx + 1;
+  num.title = '拖动可调整顺序';
+  num.style.cursor = 'grab';
+
+  // ===== 拖动排序（拖编号手柄）=====
+  num.draggable = true;
+  num.addEventListener('dragstart', function (e) {
+    if (!canEdit()) { e.preventDefault(); tip('你没有编辑权限', 1800); return; }
+    dragSrcIdx = idx;
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/plain', String(idx)); } catch (err) {}
+    card.style.opacity = '0.45';
+  });
+  num.addEventListener('dragend', function () {
+    card.style.opacity = '1';
+    clearDragHints();
+  });
+  card.addEventListener('dragover', function (e) {
+    if (dragSrcIdx < 0) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    card.style.borderColor = 'var(--green)';
+  });
+  card.addEventListener('dragleave', function () {
+    card.style.borderColor = '';
+  });
+  card.addEventListener('drop', function (e) {
+    e.preventDefault();
+    card.style.borderColor = '';
+    if (!canEdit() || dragSrcIdx < 0 || dragSrcIdx === idx) { dragSrcIdx = -1; return; }
+    var arr = day.stops.slice();
+    var moved = arr.splice(dragSrcIdx, 1)[0];
+    arr.splice(idx, 0, moved);
+    // 顺序变了，旧的路线缓存与失败标记清掉，重新算
+    Object.keys(routeCache).forEach(function (k) { delete routeCache[k]; });
+    Object.keys(routeFail).forEach(function (k) { delete routeFail[k]; });
+    day.stops = arr;
+    dragSrcIdx = -1;
+    updateDay(selDay, day);
+    renderAll();
+    autoRouteAll();
+  });
 
   var name = document.createElement('div');
   name.className = 'stop-name';
@@ -1640,10 +1722,14 @@ function makeStopCard(day, stop, idx) {
     b.addEventListener('click', function () {
       var j = idx + cfg[1];
       if (j < 0 || j >= day.stops.length) return;
+      if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
       var tmp = day.stops[idx];
       day.stops[idx] = day.stops[j];
       day.stops[j] = tmp;
-      updateDay(selDay, day); renderAll();
+      // 顺序变了，清掉路线缓存让地图自动重算
+      Object.keys(routeCache).forEach(function (k) { delete routeCache[k]; });
+      Object.keys(routeFail).forEach(function (k) { delete routeFail[k]; });
+      updateDay(selDay, day); renderAll(); autoRouteAll();
     });
     actions.appendChild(b);
   });
@@ -1651,8 +1737,11 @@ function makeStopCard(day, stop, idx) {
   del.className = 'del';
   del.textContent = '✕';
   del.addEventListener('click', function () {
+    if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
     day.stops.splice(idx, 1);
-    updateDay(selDay, day); renderAll();
+    Object.keys(routeCache).forEach(function (k) { delete routeCache[k]; });
+    Object.keys(routeFail).forEach(function (k) { delete routeFail[k]; });
+    updateDay(selDay, day); renderAll(); autoRouteAll();
   });
   actions.appendChild(del);
 
@@ -1744,8 +1833,11 @@ function makeTransRow(day, stop, idx) {
     if (stop.transport && stop.transport.cost == null && stop.transport.cost !== 0) {
       stop.transport.paidBy = currentUser || '';
     }
+    // 换交通方式后清缓存，自动按新方式重算
+    var key = stop.id + '_' + (day.stops[idx + 1] ? day.stops[idx + 1].id : '');
+    delete routeCache[key];
+    delete routeFail[key];
     updateDay(selDay, day); renderAll();
-    autoRoute(day, stop, day.stops[idx + 1], idx);
   });
   row.appendChild(sel);
 
@@ -1816,11 +1908,21 @@ function makeTransRow(day, stop, idx) {
 // 自动路线：有交通方式+双定位+未缓存时静默查询
 function autoRoute(day, stop, nextStop, idx) {
   if (!amapReady || !nextStop) return;
-  if (stop.lat == null || nextStop.lat == null) return;
-  if (!stop.transport || !stop.transport.mode) return;
+  if (stop.lat == null || stop.lng == null || nextStop.lat == null || nextStop.lng == null) return;
   var key = stop.id + '_' + nextStop.id;
   if (routeCache[key]) return;
+  if (!stop.transport) stop.transport = { mode: 'drive', minutes: 0, cost: null, paidBy: '' };
+  if (!stop.transport.mode) stop.transport.mode = 'drive';
   doRoute(day, stop, nextStop);
+}
+
+// 给当前天所有相邻站点批量补路线（拖动后/新增后调用）
+function autoRouteAll() {
+  var day = getDays()[selDay];
+  if (!day) return;
+  for (var i = 0; i < day.stops.length - 1; i++) {
+    autoRoute(day, day.stops[i], day.stops[i + 1], i);
+  }
 }
 
 function doRoute(day, stop, nextStop, cb) {
@@ -2226,6 +2328,8 @@ function addStop(stop) {
   updateDay(target, day);
   selDay = target;
   renderAll();
+  // 新站点若已定位，自动补算它和前后站的路线
+  if (stop.lat != null) autoRouteAll();
   return target;
 }
 
