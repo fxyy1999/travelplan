@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
@@ -453,13 +453,17 @@
 <body>
 <header>
   <span class="logo">✈️ 旅行规划</span>
+  <select id="tripSelect" title="切换旅行" style="background:rgba(255,255,255,.22);border:none;color:#fff;border-radius:8px;padding:6px 8px;font-size:13px;outline:none;max-width:200px;"></select>
+  <button class="h-btn" id="newTripBtn" title="新建旅行" style="padding:6px 10px;">＋ 新建</button>
+  <button class="h-btn" id="delTripBtn" title="删除当前旅行" style="padding:6px 10px;">删除</button>
+  <button class="h-btn" id="shareTripBtn" title="设置谁能编辑这个旅行" style="padding:6px 10px;">👥 共享</button>
+  <span id="readonlyBadge" style="display:none;background:#fef3c7;color:#92400e;border-radius:6px;padding:4px 8px;font-size:12px;font-weight:600;">只读</span>
   <input id="tripTitle" placeholder="旅行名称">
   <span class="h-item">出发日期 <input type="date" id="startDate"></span>
   <span class="h-spacer"></span>
   <span id="onlineWrap"><span class="dot-online"></span><span id="onlineCount">1 人在线</span></span>
   <span id="userBadge" style="font-size:12px;background:rgba(255,255,255,.18);border-radius:6px;padding:4px 8px;"></span>
   <button class="h-btn" id="logoutBtn">退出</button>
-  <button class="h-btn" id="shareBtn">🔗 复制邀请链接</button>
   <button class="h-btn" id="exportBtn">导出</button>
 </header>
 
@@ -670,13 +674,29 @@
 
 <div id="syncTip"></div>
 
+<!-- 共享设置 -->
+<div class="modal-mask" id="modalShare">
+  <div class="modal">
+    <h3>👥 共享设置</h3>
+    <div class="m-sub">选择哪些账号可以查看和编辑这个旅行</div>
+    <div id="shareMembers" style="margin-bottom:14px;"></div>
+    <div class="m-btns">
+      <button class="m-cancel" data-close>取消</button>
+      <button class="m-ok" id="shareSave">保存</button>
+    </div>
+  </div>
+</div>
+
 <!-- 登录 -->
 <div id="loginMask">
   <div class="login-box">
     <h2>✈️ 旅行规划</h2>
     <div class="lb-sub">登录后进入协作房间</div>
-    <input id="loginUser" placeholder="账号" autocomplete="off">
-    <input id="loginPass" type="password" placeholder="密码">
+    <input id="loginUser" placeholder="账号" autocomplete="username">
+    <input id="loginPass" type="password" placeholder="密码" autocomplete="current-password">
+    <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#374151;margin-bottom:12px;cursor:pointer;">
+      <input type="checkbox" id="rememberMe" checked style="width:auto;"> 记住我，下次自动登录
+    </label>
     <button id="loginBtn">登 录</button>
     <div id="loginErr">账号或密码不对</div>
   </div>
@@ -701,6 +721,7 @@ var room = getRoom();
 
 var doc = new Y.Doc();
 var ymeta = doc.getMap('meta');
+var ytrips = doc.getArray('trips'); // 多旅行列表
 var ydays = doc.getArray('days');
 var yfavs = doc.getArray('favs');
 var ymemo = doc.getMap('memo');
@@ -741,53 +762,226 @@ provider.awareness.on('change', function () {
 function uid() { return Date.now() + '-' + Math.random().toString(36).slice(2, 8); }
 
 function seedIfEmpty() {
-  if (ydays.length > 0 || ymeta.get('seeded')) return;
+  // 老房间迁移：已有旧的 days 数据但还没有 trips，则把旧数据包成一个旅行
+  if (ytrips.length === 0 && ydays.length > 0) {
+    doc.transact(function () {
+      var migrated = {
+        id: 'default',
+        name: ymeta.get('title') || '新的旅行',
+        owner: 'fxyy',
+        collaborators: ['fxyy', 'lsxc', 'cj'],
+        startDate: ymeta.get('startDate') || fmtDate(new Date()),
+        days: ydays.toArray(),
+        favs: yfavs.toArray(),
+        memo: ymemo.get('text') || '',
+        plans: yplans.toArray()
+      };
+      ytrips.push([migrated]);
+      ymeta.set('currentTripId', 'default');
+      ymeta.set('seeded', true);
+    });
+    return;
+  }
+  if (ytrips.length > 0) return;
+  // 老房间但没有行程数据：建一个空的默认旅行
+  if (ymeta.get('seeded')) {
+    doc.transact(function () {
+      ytrips.push([{
+        id: 'default', name: ymeta.get('title') || '新的旅行', owner: 'fxyy',
+        collaborators: ['fxyy', 'lsxc', 'cj'],
+        startDate: ymeta.get('startDate') || fmtDate(new Date()),
+        days: [{ id: uid(), depart: '', departTime: '', stops: [], hotel: null }],
+        favs: [], memo: '', plans: []
+      }]);
+      ymeta.set('currentTripId', 'default');
+    });
+    return;
+  }
   doc.transact(function () {
     ymeta.set('seeded', true);
-    if (!ymeta.get('title')) ymeta.set('title', '新的旅行');
-    if (!ymeta.get('startDate')) ymeta.set('startDate', '2026-12-12');
-    var d1 = { id: uid(), depart: '广州白云站', departTime: '', stops: [
-      { id: uid(), type: 'place', name: '广州白云站', address: '', duration: 30, detail: '', transport: { mode: 'drive', minutes: 50 }, lat: 23.2624, lng: 113.2713 },
-      { id: uid(), type: 'place', name: '长隆旅游度假区', address: '番禺大道北与汉溪大道东交叉口西北方向', duration: 60, detail: '', transport: { mode: 'drive', minutes: 15 }, lat: 23.0066, lng: 113.3275 },
-      { id: uid(), type: 'place', name: '广州南站[地铁站]', address: '', duration: 60, detail: '', transport: null, lat: 22.9893, lng: 113.2700 }
-    ], hotel: null };
-    var d2 = { id: uid(), depart: '', departTime: '', stops: [], hotel: null };
-    ydays.push([d1, d2]);
-    yfavs.push([
-      { id: uid(), name: '长隆欢乐世界', address: '汉溪大道迎宾路' },
-      { id: uid(), name: '长隆野生动物世界', address: '大石镇长隆旅游度假区内' },
-      { id: uid(), name: '长隆水上乐园', address: '大石街' },
-      { id: uid(), name: '长隆旅游度假区', address: '番禺大道北与汉溪大道东交叉口西北方向' }
-    ]);
-    yplans.push([
-      { id: uid(), name: '方案A：高铁过夜', legs: [
-        { id: uid(), mode: 'train', no: '', from: '珠海', to: '广州南', dep: '', arr: '', next: false, price: '' },
-        { id: uid(), mode: 'metro', no: '', from: '广州南', to: '广州白云', dep: '', arr: '', next: false, price: '' },
-        { id: uid(), mode: 'train', no: '', from: '广州白云', to: '金华', dep: '21:00', arr: '06:30', next: true, price: '' },
-        { id: uid(), mode: 'train', no: '', from: '金华', to: '武义北', dep: '', arr: '', next: false, price: '' }
-      ] },
-      { id: uid(), name: '方案B：飞机', legs: [
-        { id: uid(), mode: 'flight', no: '', from: '珠海', to: '义乌', dep: '', arr: '', next: false, price: '' },
-        { id: uid(), mode: 'train', no: '', from: '义乌', to: '武义北', dep: '', arr: '', next: false, price: '' }
-      ] }
-    ]);
+    var defaultTrip = {
+      id: 'default',
+      name: '新的旅行',
+      owner: 'fxyy',
+      collaborators: ['fxyy', 'lsxc', 'cj'],
+      startDate: '2026-12-12',
+      days: [
+        { id: uid(), depart: '广州白云站', departTime: '', stops: [
+          { id: uid(), type: 'place', name: '广州白云站', address: '', duration: 30, detail: '', transport: { mode: 'drive', minutes: 50 }, lat: 23.2624, lng: 113.2713 },
+          { id: uid(), type: 'place', name: '长隆旅游度假区', address: '番禺大道北与汉溪大道东交叉口西北方向', duration: 60, detail: '', transport: { mode: 'drive', minutes: 15 }, lat: 23.0066, lng: 113.3275 },
+          { id: uid(), type: 'place', name: '广州南站[地铁站]', address: '', duration: 60, detail: '', transport: null, lat: 22.9893, lng: 113.2700 }
+        ], hotel: null },
+        { id: uid(), depart: '', departTime: '', stops: [], hotel: null }
+      ],
+      favs: [
+        { id: uid(), name: '长隆欢乐世界', address: '汉溪大道迎宾路' },
+        { id: uid(), name: '长隆野生动物世界', address: '大石镇长隆旅游度假区内' },
+        { id: uid(), name: '长隆水上乐园', address: '大石街' },
+        { id: uid(), name: '长隆旅游度假区', address: '番禺大道北与汉溪大道东交叉口西北方向' }
+      ],
+      memo: '',
+      plans: [
+        { id: uid(), name: '方案A：高铁过夜', legs: [
+          { id: uid(), mode: 'train', no: '', from: '珠海', to: '广州南', dep: '', arr: '', next: false, price: '' },
+          { id: uid(), mode: 'metro', no: '', from: '广州南', to: '广州白云', dep: '', arr: '', next: false, price: '' },
+          { id: uid(), mode: 'train', no: '', from: '广州白云', to: '金华', dep: '21:00', arr: '06:30', next: true, price: '' },
+          { id: uid(), mode: 'train', no: '', from: '金华', to: '武义北', dep: '', arr: '', next: false, price: '' }
+        ] },
+        { id: uid(), name: '方案B：飞机', legs: [
+          { id: uid(), mode: 'flight', no: '', from: '珠海', to: '义乌', dep: '', arr: '', next: false, price: '' },
+          { id: uid(), mode: 'train', no: '', from: '义乌', to: '武义北', dep: '', arr: '', next: false, price: '' }
+        ] }
+      ]
+    };
+    ytrips.push([defaultTrip]);
+    ymeta.set('currentTripId', 'default');
   });
 }
 
-function getDays() { return ydays.toArray(); }
-function updateDay(idx, day) {
-  doc.transact(function () {
-    ydays.delete(idx, 1);
-    ydays.insert(idx, [day]);
+// ==================== 当前旅行与权限 ====================
+function getCurrentTripId() {
+  return ymeta.get('currentTripId') || 'default';
+}
+
+// Yjs 里存的是 Y.Map，直接改属性不会同步，统一转成纯对象快照
+function getAllTrips() {
+  return ytrips.toArray().map(function (t) {
+    return (t && typeof t.toJSON === 'function') ? t.toJSON() : t;
   });
 }
-function getMeta(key, def) { var v = ymeta.get(key); return v === undefined ? def : v; }
-function getPlans() { return yplans.toArray(); }
-function updatePlan(idx, plan) {
-  doc.transact(function () {
-    yplans.delete(idx, 1);
-    yplans.insert(idx, [plan]);
+
+function getCurrentTrip() {
+  var id = getCurrentTripId();
+  var all = getAllTrips();
+  var trip = all.find(function (t) { return t.id === id; });
+  // 无权限查看当前旅行时，自动切到第一个有权限的旅行
+  if (trip && !canViewTrip(trip)) {
+    var visible = all.filter(canViewTrip);
+    if (visible.length) {
+      trip = visible[0];
+      if (ymeta.get('currentTripId') !== trip.id) {
+        ymeta.set('currentTripId', trip.id);
+      }
+    } else {
+      return null;
+    }
+  }
+  // 兜底：当前 id 不存在时取第一个可见旅行
+  if (!trip) {
+    var vis2 = all.filter(canViewTrip);
+    trip = vis2.length ? vis2[0] : null;
+  }
+  return trip;
+}
+
+function canViewTrip(trip) {
+  if (currentUser === 'fxyy') return true;
+  if (!trip) return false;
+  return trip.owner === currentUser || (trip.collaborators && trip.collaborators.indexOf(currentUser) >= 0);
+}
+
+function updateCurrentTrip(trip) {
+  var plain = (trip && typeof trip.toJSON === 'function') ? trip.toJSON() : trip;
+  var idx = ytrips.toArray().findIndex(function (t) {
+    var o = (t && typeof t.toJSON === 'function') ? t.toJSON() : t;
+    return o.id === plain.id;
   });
+  if (idx >= 0) {
+    doc.transact(function () {
+      ytrips.delete(idx, 1);
+      ytrips.insert(idx, [plain]);
+    });
+  }
+}
+
+function canEdit() {
+  if (currentUser === 'fxyy') return true; // 主账号全权
+  var trip = getDaysAndTrip();
+  if (!trip) return false;
+  return trip.owner === currentUser || (trip.collaborators && trip.collaborators.indexOf(currentUser) >= 0);
+}
+
+function canView() {
+  return canViewTrip(getDaysAndTrip());
+}
+
+// 避免 getCurrentTrip 与 canEdit 相互递归：单独取当前旅行（不做权限切换）
+function getDaysAndTrip() {
+  var id = ymeta.get('currentTripId') || 'default';
+  var trip = ytrips.toArray().find(function (t) { return t.id === id; });
+  if (trip && !canViewTrip(trip)) {
+    var visible = ytrips.toArray().filter(canViewTrip);
+    trip = visible.length ? visible[0] : null;
+  }
+  return trip;
+}
+
+function getDays() {
+  var trip = getCurrentTrip();
+  return trip ? (trip.days || []) : [];
+}
+function updateDay(idx, day) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  var trip = getCurrentTrip();
+  if (!trip) return;
+  trip.days = trip.days || [];
+  trip.days[idx] = day;
+  updateCurrentTrip(trip);
+}
+function getMeta(key, def) {
+  var trip = getCurrentTrip();
+  if (key === 'title' && trip) return trip.name || def;
+  if (key === 'startDate' && trip) return trip.startDate || def;
+  var v = ymeta.get(key);
+  return v === undefined ? def : v;
+}
+function setMeta(key, value) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  var trip = getCurrentTrip();
+  if (key === 'title' && trip) { trip.name = value; updateCurrentTrip(trip); return; }
+  if (key === 'startDate' && trip) { trip.startDate = value; updateCurrentTrip(trip); return; }
+  doc.transact(function () { ymeta.set(key, value); });
+}
+function getPlans() {
+  var trip = getCurrentTrip();
+  return trip ? (trip.plans || []) : [];
+}
+function updatePlan(idx, plan) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  var trip = getCurrentTrip();
+  if (!trip) return;
+  trip.plans[idx] = plan;
+  updateCurrentTrip(trip);
+}
+function getFavs() {
+  var trip = getCurrentTrip();
+  return trip ? (trip.favs || []) : [];
+}
+function addFav(fav) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  var trip = getCurrentTrip();
+  if (!trip) return;
+  trip.favs = trip.favs || [];
+  trip.favs.push(fav);
+  updateCurrentTrip(trip);
+}
+function removeFav(id) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  var trip = getCurrentTrip();
+  if (!trip) return;
+  trip.favs = (trip.favs || []).filter(function (f) { return f.id !== id; });
+  updateCurrentTrip(trip);
+}
+function getMemo() {
+  var trip = getCurrentTrip();
+  return trip ? (trip.memo || '') : '';
+}
+function setMemo(text) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  var trip = getCurrentTrip();
+  if (!trip) return;
+  trip.memo = text;
+  updateCurrentTrip(trip);
 }
 
 // ==================== 时间工具 ====================
@@ -1080,7 +1274,10 @@ var LEG_MODE_ICON = { train: '🚄', flight: '✈️', metro: '🚇', taxi: '�
 // ==================== 成员 / 登录 ====================
 var ACCOUNTS = { 'fxyy': 'dl123456', 'lsxc': 'dl123456', 'cj': 'dl123456' };
 var MEMBERS = ['fxyy', 'lsxc', 'cj'];
-var currentUser = sessionStorage.getItem('trip-user') || null;
+// 优先读取"记住我"（localStorage 长期），其次会话（sessionStorage）
+var savedAuth = null;
+try { savedAuth = JSON.parse(localStorage.getItem('trip-auth') || 'null'); } catch (e) { savedAuth = null; }
+var currentUser = (savedAuth && savedAuth.user) || sessionStorage.getItem('trip-user') || null;
 
 function makePayerSelect(value, onchange) {
   var sel = document.createElement('select');
@@ -1129,14 +1326,121 @@ var dayStrip = document.getElementById('dayStrip');
 var contentArea = document.getElementById('contentArea');
 
 function renderAll() {
+  renderTripSelect();
   document.getElementById('tripTitle').value = getMeta('title', '');
   document.getElementById('startDate').value = getMeta('startDate', '');
+  var ro = !canEdit();
+  document.getElementById('readonlyBadge').style.display = ro ? 'inline-block' : 'none';
+  document.getElementById('tripTitle').disabled = ro;
+  document.getElementById('startDate').disabled = ro;
   renderTabs();
   renderDayStrip();
   renderContent();
   renderRightFavs();
   renderMap();
 }
+
+// 旅行切换下拉（只显示有权限查看的）
+function renderTripSelect() {
+  var sel = document.getElementById('tripSelect');
+  var trips = getAllTrips().filter(canViewTrip);
+  sel.innerHTML = '';
+  trips.forEach(function (t) {
+    var o = document.createElement('option');
+    o.value = t.id;
+    o.textContent = t.name + (t.owner !== currentUser ? '（' + t.owner + '）' : '');
+    if (t.id === getCurrentTripId()) o.selected = true;
+    sel.appendChild(o);
+  });
+}
+
+// 新建旅行
+document.getElementById('newTripBtn').addEventListener('click', function () {
+  var name = prompt('新旅行名称', '新旅行');
+  if (name === null) return;
+  name = name.trim() || '新旅行';
+  var trip = {
+    id: uid(),
+    name: name,
+    owner: currentUser,
+    collaborators: [currentUser],
+    startDate: fmtDate(new Date()),
+    days: [{ id: uid(), depart: '', departTime: '', stops: [], hotel: null }],
+    favs: [],
+    memo: '',
+    plans: []
+  };
+  doc.transact(function () {
+    ytrips.push([trip]);
+    ymeta.set('currentTripId', trip.id);
+  });
+  selDay = 0;
+  renderAll();
+  tip('已创建旅行：' + name);
+});
+
+// 切换旅行
+document.getElementById('tripSelect').addEventListener('change', function (e) {
+  doc.transact(function () { ymeta.set('currentTripId', e.target.value); });
+  selDay = 0;
+  renderAll();
+});
+
+// 删除当前旅行
+document.getElementById('delTripBtn').addEventListener('click', function () {
+  var trip = getCurrentTrip();
+  if (!trip) return;
+  if (trip.owner !== currentUser) { tip('只有创建者可以删除这个旅行', 2500); return; }
+  if (ytrips.length <= 1) { tip('至少保留一个旅行', 2000); return; }
+  if (!confirm('删除旅行「' + trip.name + '」？此操作不可恢复')) return;
+  var idx = getAllTrips().findIndex(function (t) { return t.id === trip.id; });
+  doc.transact(function () {
+    ytrips.delete(idx, 1);
+    var rest = getAllTrips();
+    if (rest.length) ymeta.set('currentTripId', rest[0].id);
+  });
+  selDay = 0;
+  renderAll();
+});
+
+// 共享设置
+document.getElementById('shareTripBtn').addEventListener('click', function () {
+  var trip = getCurrentTrip();
+  if (!trip) return;
+  if (trip.owner !== currentUser) { tip('只有创建者可以设置共享', 2500); return; }
+  var box = document.getElementById('shareMembers');
+  box.innerHTML = '';
+  MEMBERS.forEach(function (m) {
+    var label = document.createElement('label');
+    label.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid #e5e7eb;border-radius:8px;margin-bottom:6px;font-size:14px;cursor:pointer;';
+    var cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = m;
+    cb.style.width = 'auto';
+    cb.checked = (m === trip.owner) || (trip.collaborators || []).indexOf(m) >= 0;
+    cb.disabled = (m === trip.owner);
+    label.appendChild(cb);
+    label.appendChild(document.createTextNode(m + (m === trip.owner ? '（创建者）' : '')));
+    box.appendChild(label);
+  });
+  openModal('modalShare');
+});
+
+document.getElementById('shareSave').addEventListener('click', function () {
+  var trip = getCurrentTrip();
+  if (!trip) return;
+  var chosen = [];
+  document.querySelectorAll('#shareMembers input[type=checkbox]').forEach(function (cb) {
+    if (cb.checked) chosen.push(cb.value);
+  });
+  // 创建者始终保留
+  if (chosen.indexOf(trip.owner) < 0) chosen.push(trip.owner);
+  trip.collaborators = chosen;
+  updateCurrentTrip(trip);
+  document.getElementById('modalShare').style.display = 'none';
+  renderAll();
+  tip('共享设置已保存：' + chosen.join('、'), 2500);
+});
 
 function renderTabs() {
   document.querySelectorAll('.tab').forEach(function (el) {
@@ -1168,10 +1472,13 @@ function renderDayStrip() {
   addB.className = 'day-add-btn';
   addB.textContent = '＋ 一天';
   addB.addEventListener('click', function () {
-    doc.transact(function () {
-      ydays.push([{ id: uid(), depart: '', departTime: '', stops: [], hotel: null }]);
-    });
-    selDay = ydays.length - 1;
+    if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+    var trip = getCurrentTrip();
+    if (!trip) return;
+    trip.days = trip.days || [];
+    trip.days.push({ id: uid(), depart: '', departTime: '', stops: [], hotel: null });
+    updateCurrentTrip(trip);
+    selDay = trip.days.length - 1;
     renderAll();
   });
   dayStrip.appendChild(addB);
@@ -1219,7 +1526,11 @@ function renderDay() {
   delDay.textContent = '删除当天';
   delDay.addEventListener('click', function () {
     if (!confirm('删除第 ' + (selDay + 1) + ' 天的全部行程？')) return;
-    doc.transact(function () { ydays.delete(selDay, 1); });
+    if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+    var trip = getCurrentTrip();
+    if (!trip) return;
+    trip.days.splice(selDay, 1);
+    updateCurrentTrip(trip);
     selDay = -1;
     renderAll();
   });
@@ -1540,13 +1851,13 @@ function renderFavTab() {
     var n = document.getElementById('favName').value.trim();
     var a = document.getElementById('favAddr').value.trim();
     if (!n) return;
-    doc.transact(function () { yfavs.push([{ id: uid(), name: n, address: a }]); });
+    addFav({ id: uid(), name: n, address: a });
     renderAll();
   });
   box.appendChild(b);
   contentArea.appendChild(box);
 
-  yfavs.toArray().forEach(function (f) {
+  getFavs().forEach(function (f) {
     contentArea.appendChild(makeFavCard(f));
   });
 }
@@ -1579,8 +1890,7 @@ function makeFavCard(f) {
   del.className = 'f-del';
   del.textContent = '✕';
   del.addEventListener('click', function () {
-    var idx = yfavs.toArray().findIndex(function (x) { return x.id === f.id; });
-    if (idx >= 0) doc.transact(function () { yfavs.delete(idx, 1); });
+    removeFav(f.id);
     renderAll();
   });
 
@@ -1592,10 +1902,10 @@ function makeFavCard(f) {
 function renderRightFavs() {
   var wrap = document.getElementById('rightFavList');
   wrap.innerHTML = '';
-  yfavs.toArray().forEach(function (f) {
+  getFavs().forEach(function (f) {
     wrap.appendChild(makeFavCard(f));
   });
-  if (!yfavs.length) {
+  if (!getFavs().length) {
     wrap.innerHTML = '<div style="font-size:12px;color:#9ca3af">还没有收藏地点</div>';
   }
 }
@@ -1611,12 +1921,12 @@ function renderMemoTab() {
   var area = document.createElement('textarea');
   area.id = 'memoArea';
   area.placeholder = '行李清单、注意事项、想吃的东西……随便记，实时同步给同行的人';
-  area.value = ymemo.get('text') || '';
+  area.value = getMemo();
   var timer = null;
   area.addEventListener('input', function () {
     clearTimeout(timer);
     timer = setTimeout(function () {
-      doc.transact(function () { ymemo.set('text', area.value); });
+      setMemo(area.value);
       var s = document.getElementById('memoSaved');
       if (s) { s.style.opacity = 1; setTimeout(function () { s.style.opacity = 0; }, 1200); }
     }, 400);
@@ -1703,7 +2013,10 @@ function renderCompare() {
     del.textContent = '删除方案';
     del.addEventListener('click', function () {
       if (!confirm('删除方案「' + plan.name + '」？')) return;
-      doc.transact(function () { yplans.delete(pi, 1); });
+      if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+      var trip = getCurrentTrip();
+      trip.plans.splice(pi, 1);
+      updateCurrentTrip(trip);
       renderAll();
     });
     head.appendChild(nm);
@@ -1768,9 +2081,11 @@ function renderCompare() {
   addPlan.id = 'addBtn';
   addPlan.textContent = '＋ 新建方案';
   addPlan.addEventListener('click', function () {
-    doc.transact(function () {
-      yplans.push([{ id: uid(), name: '新方案', legs: [] }]);
-    });
+    if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+    var trip = getCurrentTrip();
+    trip.plans = trip.plans || [];
+    trip.plans.push({ id: uid(), name: '新方案', legs: [] });
+    updateCurrentTrip(trip);
     renderAll();
   });
   contentArea.appendChild(addPlan);
@@ -2032,9 +2347,7 @@ document.getElementById('pOk').addEventListener('click', function () {
 document.getElementById('pAddFav').addEventListener('click', function () {
   var s = collectPlace();
   if (!s) return;
-  doc.transact(function () {
-    yfavs.push([{ id: uid(), name: s.name, address: s.address }]);
-  });
+  addFav({ id: uid(), name: s.name, address: s.address });
   var t = addStop(s);
   if (t >= 0) afterPlaceAdded(s, t);
 });
@@ -2095,17 +2408,16 @@ document.getElementById('tOk').addEventListener('click', function () {
   geocodeStop(t, days[t].stops.length - 1, from + '站');
 
   if (next) {
-    doc.transact(function () {
-      if (ydays.length <= t + 1) {
-        ydays.push([{ id: uid(), depart: to, departTime: arr, stops: [], hotel: null }]);
+    var trip = getCurrentTrip();
+    if (trip) {
+      if (trip.days.length <= t + 1) {
+        trip.days.push({ id: uid(), depart: to, departTime: arr, stops: [], hotel: null });
       } else {
-        var nd = ydays.get(t + 1);
-        nd.depart = to;
-        nd.departTime = arr;
-        ydays.delete(t + 1, 1);
-        ydays.insert(t + 1, [nd]);
+        trip.days[t + 1].depart = to;
+        trip.days[t + 1].departTime = arr;
       }
-    });
+      updateCurrentTrip(trip);
+    }
     renderAll();
     tip('次日到达：已把「' + to + '」设为第 ' + (t + 2) + ' 天出发地 ' + (arr || ''), 4000);
   }
@@ -2151,30 +2463,20 @@ document.querySelectorAll('.tab').forEach(function (el) {
 
 // ==================== 顶栏 ====================
 document.getElementById('tripTitle').addEventListener('change', function (e) {
-  doc.transact(function () { ymeta.set('title', e.target.value); });
+  setMeta('title', e.target.value);
 });
 document.getElementById('startDate').addEventListener('change', function (e) {
-  doc.transact(function () { ymeta.set('startDate', e.target.value); });
+  setMeta('startDate', e.target.value);
   renderAll();
-});
-document.getElementById('shareBtn').addEventListener('click', function () {
-  var url = location.href;
-  if (navigator.clipboard) {
-    navigator.clipboard.writeText(url).then(function () {
-      tip('邀请链接已复制，发给朋友即可一起编辑', 3000);
-    });
-  } else {
-    prompt('复制这个链接发给朋友：', url);
-  }
 });
 document.getElementById('exportBtn').addEventListener('click', function () {
   var data = {
     title: getMeta('title', ''),
     startDate: getMeta('startDate', ''),
     days: getDays(),
-    favorites: yfavs.toArray(),
+    favorites: getFavs(),
     plans: getPlans(),
-    memo: ymemo.get('text') || ''
+    memo: getMemo()
   };
   var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   var a = document.createElement('a');
@@ -2184,16 +2486,8 @@ document.getElementById('exportBtn').addEventListener('click', function () {
 });
 
 // ==================== 协同渲染联动 ====================
-ydays.observe(function () { renderAll(); });
-yfavs.observe(function () { renderAll(); });
+ytrips.observe(function () { renderAll(); });
 ymeta.observe(function () { renderAll(); });
-yplans.observe(function () { renderAll(); });
-ymemo.observe(function () {
-  if (activeTab === 'memo') {
-    var area = document.getElementById('memoArea');
-    if (area && document.activeElement !== area) area.value = ymemo.get('text') || '';
-  }
-});
 
 // ==================== 登录与启动 ====================
 function startApp() {
@@ -2211,6 +2505,11 @@ function tryLogin() {
   if (ACCOUNTS[u] && ACCOUNTS[u] === p) {
     currentUser = u;
     sessionStorage.setItem('trip-user', u);
+    if (document.getElementById('rememberMe').checked) {
+      localStorage.setItem('trip-auth', JSON.stringify({ user: u, pass: p }));
+    } else {
+      localStorage.removeItem('trip-auth');
+    }
     document.getElementById('loginMask').style.display = 'none';
     startApp();
   } else {
@@ -2223,15 +2522,29 @@ document.getElementById('loginPass').addEventListener('keydown', function (e) {
 });
 document.getElementById('logoutBtn').addEventListener('click', function () {
   sessionStorage.removeItem('trip-user');
+  localStorage.removeItem('trip-auth');
   location.reload();
 });
+
+// 自动填充上次记住的账号密码（方便切换账号时）
+if (savedAuth) {
+  document.getElementById('loginUser').value = savedAuth.user || '';
+  document.getElementById('loginPass').value = savedAuth.pass || '';
+}
 
 if (!currentUser || !ACCOUNTS[currentUser]) {
   document.getElementById('loginMask').style.display = 'flex';
 } else {
-  startApp();
+  // 记住我：密码校验通过则直接进入，免登录
+  if (savedAuth && ACCOUNTS[savedAuth.user] === savedAuth.pass) {
+    currentUser = savedAuth.user;
+    startApp();
+  } else {
+    startApp();
+  }
 }
 
 </script>
 </body>
 </html>
+
