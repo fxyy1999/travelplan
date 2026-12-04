@@ -46,10 +46,11 @@
     font-weight: 600;
     padding: 5px 10px;
     outline: none;
-    min-width: 160px;
+    width: 150px;
+    min-width: 90px;
   }
   #tripTitle:hover, #tripTitle:focus { border-color: rgba(255,255,255,.5); background: rgba(255,255,255,.25); }
-  .h-item { font-size: 12px; color: rgba(255,255,255,.9); display: flex; align-items: center; gap: 4px; }
+  .h-item { font-size: 12px; color: rgba(255,255,255,.9); display: flex; align-items: center; gap: 4px; white-space: nowrap; flex-shrink: 0; }
   .h-item input[type="date"] {
     border: none; background: rgba(255,255,255,.18); color: #fff;
     border-radius: 6px; padding: 3px 6px; font-size: 12px; outline: none;
@@ -448,6 +449,74 @@
   .exp-sum .es-line { font-size: 13px; padding: 3px 0; }
   .exp-sum .es-line.owe { color: #b91c1c; }
   .exp-sum .es-line.recv { color: var(--green-dark); }
+
+  /* ===== 总路线（总览） ===== */
+  .ov-sec-title {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    font-size: 13px; font-weight: 700; color: #374151; margin: 4px 0 8px;
+  }
+  .ov-sec-title .cnt { font-weight: 400; color: var(--text-sub); font-size: 11px; }
+  .ov-sec-title .line { flex: 1; height: 1px; background: #ffe0ee; }
+  .pool-card {
+    display: flex; align-items: center; gap: 8px;
+    background: #fff; border: 1px solid var(--border); border-radius: 10px;
+    padding: 8px 10px; margin-bottom: 6px;
+  }
+  .pool-card.over { border-color: #ff4d94; background: #fff5f9; }
+  .pool-num {
+    width: 22px; height: 22px; border-radius: 6px; background: #ff4d94; color: #fff;
+    font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0; cursor: grab;
+  }
+  .pool-info { flex: 1; min-width: 0; }
+  .pool-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pool-addr { font-size: 11px; color: var(--text-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pool-day-sel {
+    border: 1px solid var(--border); border-radius: 6px; font-size: 11px;
+    padding: 3px 4px; background: #fff; color: var(--text-sub); outline: none; max-width: 96px;
+  }
+  .pool-del { border: none; background: none; color: var(--text-sub); cursor: pointer; font-size: 13px; padding: 2px; }
+  .pool-del:hover { color: var(--danger); }
+  .pool-empty {
+    font-size: 12px; color: #9ca3af; padding: 12px; text-align: center;
+    border: 1px dashed #ffc2dc; border-radius: 10px; background: #fffafc;
+  }
+  .ov-tools { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; }
+  .ov-tools button {
+    border: 1px solid var(--border); background: #fff; border-radius: 8px;
+    padding: 7px 11px; font-size: 12px; color: #374151; cursor: pointer;
+  }
+  .ov-tools button:hover { border-color: #ff4d94; color: #d61c68; }
+  .ov-tools button.primary { background: #ff4d94; border-color: #ff4d94; color: #fff; }
+  .ov-tools button.primary:hover { background: #e93a82; }
+  .ov-day-stops { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+  .ov-chip {
+    font-size: 11px; background: #f3f4f6; border-radius: 20px;
+    padding: 3px 9px; color: #374151; cursor: pointer;
+  }
+  .ov-chip:hover { background: #ffe0ee; color: #d61c68; }
+  .ov-chip .c-del { margin-left: 4px; color: #9ca3af; }
+  .ov-chip .c-del:hover { color: var(--danger); }
+
+  /* 地图上点击后的加号 */
+  .map-plus {
+    width: 32px; height: 32px; border-radius: 50%;
+    background: #ff4d94; color: #fff; font-size: 20px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    border: 2px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,.35);
+    cursor: pointer;
+  }
+  .map-plus:hover { background: #e93a82; }
+
+  /* 联想结果上的收藏星 */
+  .sug-item { position: relative; }
+  .sug-item .s-star {
+    position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+    border: none; background: none; font-size: 16px; cursor: pointer;
+    color: #d1d5db; padding: 2px 4px; line-height: 1;
+  }
+  .sug-item .s-star:hover, .sug-item .s-star.on { color: #f59e0b; }
+  .sug-item .s-name { padding-right: 26px; }
 </style>
 </head>
 <body>
@@ -483,7 +552,7 @@
   <aside id="rightPanel">
     <div id="mapWrap">
       <div id="map"></div>
-      <div id="mapHint">点击地图，为选中的站点设置位置</div>
+      <div id="mapHint">点地图任意位置 → 出现 ＋ → 加入总路线</div>
       <button id="mapGear">⚙️ 地图设置</button>
       <div id="mapSetup">
         <div class="ms-box">
@@ -497,15 +566,22 @@
           <input id="amapKey" placeholder="JS API Key">
           <input id="amapSec" placeholder="安全密钥（securityJsCode）">
           <button id="amapSave">保存并启用地图</button>
+          <div style="margin-top:16px;padding-top:12px;border-top:1px dashed #e5e7eb;">
+            <div style="font-size:12px;color:#6b7280;margin-bottom:6px;">当前数据房间：<b id="roomNow" style="color:#ff2d78;"></b></div>
+            <div style="display:flex;gap:6px;">
+              <input id="roomInput" placeholder="输入房间号切换/找回数据" style="flex:1;">
+              <button id="roomGo" style="white-space:nowrap;">切换</button>
+            </div>
+            <div style="font-size:11px;color:#9ca3af;margin-top:6px;line-height:1.5;">数据按“房间号”存在本浏览器。换了房间号就是另一份数据；把它填回来即可找回。</div>
+          </div>
         </div>
       </div>
     </div>
     <div id="rightBottom">
-      <div class="rp-title">🔍 搜索地点（点结果直接加入当前天）</div>
+      <div class="rp-title">🔍 搜索地点（点结果加入行程 · 点 ☆ 收藏）</div>
       <div class="search-row" style="position:relative;">
         <input id="amapInput" placeholder="输入地点名，如：长隆欢乐世界" autocomplete="off">
         <div class="sug-list" id="rsSug" style="top:100%;"></div>
-        <button id="amapBtn" title="在高德网页打开搜索">网页搜</button>
       </div>
       <div class="link-grid">
         <div class="link-card" data-url="https://www.12306.cn">
@@ -521,7 +597,7 @@
           <span class="lc-icon">🏨</span><div class="lc-name">携程酒店</div>
         </div>
       </div>
-      <div class="rp-title">⭐ 收藏地点（点 ＋ 加入当前天）</div>
+      <div class="rp-title">⭐ 收藏地点（点 ＋ 加入总路线 / 当天）</div>
       <div id="rightFavList"></div>
     </div>
   </aside>
@@ -688,6 +764,23 @@
   </div>
 </div>
 
+<!-- 新建旅行 -->
+<div class="modal-mask" id="modalNewTrip">
+  <div class="modal">
+    <h3>🧳 新建旅行</h3>
+    <div class="m-sub">先定个名字和天数，路线可以慢慢排</div>
+    <div class="m-field"><label>旅行名称</label><input id="ntName" placeholder="如：潮汕 9 天" autocomplete="off"></div>
+    <div class="m-row2">
+      <div class="m-field"><label>去几天</label><input id="ntDays" type="number" min="1" max="60" value="3"></div>
+      <div class="m-field"><label>出发日期</label><input id="ntStart" type="date"></div>
+    </div>
+    <div class="m-btns">
+      <button class="m-cancel" data-close>取消</button>
+      <button class="m-ok" id="ntOk">创建</button>
+    </div>
+  </div>
+</div>
+
 <!-- 登录 -->
 <div id="loginMask">
   <div class="login-box">
@@ -709,14 +802,20 @@ import { WebrtcProvider } from 'https://esm.sh/y-webrtc@10.3.0';
 import { IndexeddbPersistence } from 'https://esm.sh/y-indexeddb@9.0.9';
 
 // ==================== 协同文档 ====================
+// 房间号决定数据存在哪。地址栏没带 #room= 时，必须先往上一次用过的房间，
+// 否则每次重开都会随机生成新房间 → 看起来像“数据没保存”。
 function getRoom() {
   var m = location.hash.match(/room=([A-Za-z0-9]+)/);
-  if (m) return m[1];
-  var r = '';
-  var chars = 'abcdefghjkmnpqrstuvwxyz23456789';
-  for (var i = 0; i < 8; i++) r += chars[Math.floor(Math.random() * chars.length)];
-  location.hash = 'room=' + r;
-  return r;
+  if (m) {
+    try { localStorage.setItem('trip-room', m[1]); } catch (e) {}
+    return m[1];
+  }
+  var saved = '';
+  try { saved = localStorage.getItem('trip-room') || ''; } catch (e) {}
+  if (!saved) saved = 'main'; // 固定默认房间，绝不随机，避免每次开都像丢数据
+  location.hash = 'room=' + saved;
+  try { localStorage.setItem('trip-room', saved); } catch (e) {}
+  return saved;
 }
 var room = getRoom();
 
@@ -775,7 +874,8 @@ function seedIfEmpty() {
         days: ydays.toArray(),
         favs: yfavs.toArray(),
         memo: ymemo.get('text') || '',
-        plans: yplans.toArray()
+        plans: yplans.toArray(),
+        pool: []
       };
       ytrips.push([migrated]);
       ymeta.set('currentTripId', 'default');
@@ -792,7 +892,7 @@ function seedIfEmpty() {
         collaborators: ['fxyy', 'lsxc', 'cj'],
         startDate: ymeta.get('startDate') || fmtDate(new Date()),
         days: [{ id: uid(), depart: '', departTime: '', stops: [], hotel: null }],
-        favs: [], memo: '', plans: []
+        favs: [], memo: '', plans: [], pool: []
       }]);
       ymeta.set('currentTripId', 'default');
     });
@@ -832,7 +932,8 @@ function seedIfEmpty() {
           { id: uid(), mode: 'flight', no: '', from: '珠海', to: '义乌', dep: '', arr: '', next: false, price: '' },
           { id: uid(), mode: 'train', no: '', from: '义乌', to: '武义北', dep: '', arr: '', next: false, price: '' }
         ] }
-      ]
+      ],
+      pool: []
     };
     ytrips.push([defaultTrip]);
     ymeta.set('currentTripId', 'default');
@@ -875,10 +976,23 @@ function getCurrentTrip() {
   return trip;
 }
 
+function tripMembers(trip) {
+  if (!trip) return [];
+  // 共享名单单独存（ymeta 的一个 key），避免整份旅行数据回写时被旧副本覆盖
+  var raw = ymeta.get('share:' + trip.id);
+  if (typeof raw === 'string') {
+    try {
+      var a = JSON.parse(raw);
+      if (Array.isArray(a)) return a;
+    } catch (e) {}
+  }
+  return trip.collaborators || [];
+}
+
 function canViewTrip(trip) {
   if (currentUser === 'fxyy') return true;
   if (!trip) return false;
-  return trip.owner === currentUser || (trip.collaborators && trip.collaborators.indexOf(currentUser) >= 0);
+  return trip.owner === currentUser || tripMembers(trip).indexOf(currentUser) >= 0;
 }
 
 function updateCurrentTrip(trip) {
@@ -897,29 +1011,39 @@ function updateCurrentTrip(trip) {
 
 function canEdit() {
   if (currentUser === 'fxyy') return true; // 主账号全权
-  var trip = getDaysAndTrip();
+  var trip = getCurrentTrip();
   if (!trip) return false;
-  return trip.owner === currentUser || (trip.collaborators && trip.collaborators.indexOf(currentUser) >= 0);
+  return trip.owner === currentUser || tripMembers(trip).indexOf(currentUser) >= 0;
 }
 
 function canView() {
-  return canViewTrip(getDaysAndTrip());
-}
-
-// 避免 getCurrentTrip 与 canEdit 相互递归：单独取当前旅行（不做权限切换）
-function getDaysAndTrip() {
-  var id = ymeta.get('currentTripId') || 'default';
-  var trip = ytrips.toArray().find(function (t) { return t.id === id; });
-  if (trip && !canViewTrip(trip)) {
-    var visible = ytrips.toArray().filter(canViewTrip);
-    trip = visible.length ? visible[0] : null;
-  }
-  return trip;
+  return canViewTrip(getCurrentTrip());
 }
 
 function getDays() {
   var trip = getCurrentTrip();
   return trip ? (trip.days || []) : [];
+}
+function getPool() {
+  var trip = getCurrentTrip();
+  return (trip && trip.pool) ? trip.pool : [];
+}
+function updatePool(pool) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  var trip = getCurrentTrip();
+  if (!trip) return;
+  trip.pool = pool;
+  updateCurrentTrip(trip);
+}
+// 按 id 在整趟旅行（总路线 + 各天）里找点
+function findInTrip(trip, id) {
+  var p = (trip.pool || []).filter(function (s) { return s.id === id; })[0];
+  if (p) return p;
+  for (var i = 0; i < (trip.days || []).length; i++) {
+    var s = (trip.days[i].stops || []).filter(function (x) { return x.id === id; })[0];
+    if (s) return s;
+  }
+  return null;
 }
 function updateDay(idx, day) {
   if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
@@ -1032,7 +1156,7 @@ function loadAMap() {
   }
   window._AMapSecurityConfig = { securityJsCode: sec };
   var script = document.createElement('script');
-  script.src = 'https://webapi.amap.com/maps?v=2.0&key=' + encodeURIComponent(key) + '&plugin=AMap.PlaceSearch,AMap.Driving,AMap.Walking,AMap.Riding,AMap.Transfer';
+  script.src = 'https://webapi.amap.com/maps?v=2.0&key=' + encodeURIComponent(key) + '&plugin=AMap.PlaceSearch,AMap.Driving,AMap.Walking,AMap.Riding,AMap.Transfer,AMap.Geocoder';
   script.onload = function () {
     try {
       map = new AMap.Map('map', { zoom: 10, center: [113.27, 23.0] });
@@ -1042,20 +1166,24 @@ function loadAMap() {
       ridingSvc = new AMap.Riding();
       transferSvc = new AMap.Transfer();
       map.on('click', function (e) {
-        if (!assignTarget) return;
-        var days = getDays();
-        var day = days[assignTarget.dayIdx];
-        if (!day) { assignTarget = null; hideMapHint(); return; }
-        var stop = day.stops[assignTarget.stopIdx];
-        if (stop) {
-          stop.lat = e.lnglat.getLat();
-          stop.lng = e.lnglat.getLng();
-          updateDay(assignTarget.dayIdx, day);
-          tip('已设置「' + stop.name + '」的位置');
+        if (assignTarget) {
+          var days = getDays();
+          var day = days[assignTarget.dayIdx];
+          if (!day) { assignTarget = null; hideMapHint(); return; }
+          var stop = day.stops[assignTarget.stopIdx];
+          if (stop) {
+            stop.lat = e.lnglat.getLat();
+            stop.lng = e.lnglat.getLng();
+            updateDay(assignTarget.dayIdx, day);
+            tip('已设置「' + stop.name + '」的位置');
+          }
+          assignTarget = null;
+          hideMapHint();
+          renderAll();
+          return;
         }
-        assignTarget = null;
-        hideMapHint();
-        renderAll();
+        if (!canEdit()) return;
+        showMapPlus(e.lnglat.getLng(), e.lnglat.getLat());
       });
       amapReady = true;
       renderMap();
@@ -1087,12 +1215,69 @@ document.getElementById('amapSave').addEventListener('click', function () {
 document.getElementById('mapGear').addEventListener('click', function () {
   document.getElementById('amapKey').value = localStorage.getItem(AMAP_KEY_KEY) || '';
   document.getElementById('amapSec').value = localStorage.getItem(AMAP_SEC_KEY) || '';
+  document.getElementById('roomNow').textContent = room;
+  document.getElementById('roomInput').value = '';
   var s = document.getElementById('mapSetup');
   s.style.display = s.style.display === 'block' ? 'none' : 'block';
+});
+document.getElementById('roomGo').addEventListener('click', function () {
+  var v = document.getElementById('roomInput').value.trim();
+  if (!v) return;
+  if (v === room) { tip('已经在这个房间了'); return; }
+  if (!confirm('切换到房间「' + v + '」？当前房间的数据不会删除，随时可以切回来。')) return;
+  try { localStorage.setItem('trip-room', v); } catch (e) {}
+  location.hash = 'room=' + v;
+  location.reload();
 });
 
 function showMapHint() { document.getElementById('mapHint').style.display = 'block'; }
 function hideMapHint() { document.getElementById('mapHint').style.display = 'none'; }
+
+// 地图上点一下 → 出一个加号 → 点加号填名称加入行程
+var mapPlusMarker = null;
+function showMapPlus(lng, lat) {
+  if (mapPlusMarker) { map.remove(mapPlusMarker); mapPlusMarker = null; }
+  mapPlusMarker = new AMap.Marker({
+    position: [lng, lat],
+    content: '<div class="map-plus" title="把这个点加入行程">＋</div>',
+    anchor: 'center',
+    zIndex: 300
+  });
+  mapPlusMarker.setMap(map);
+  mapPlusMarker.on('click', function () {
+    if (mapPlusMarker) { map.remove(mapPlusMarker); mapPlusMarker = null; }
+    openPlaceAt(lng, lat);
+  });
+}
+
+function openPlaceAt(lng, lat) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  mapPoint = { lng: lng, lat: lat };
+  pickedPlace = null;
+  document.getElementById('pName').value = '';
+  document.getElementById('pAddr').value = '';
+  document.getElementById('pDur').value = 60;
+  var gs = document.getElementById('pGeoStatus');
+  gs.textContent = '✅ 已在地图上选点，填个名称就行';
+  gs.style.display = 'block';
+  openModal('modalPlace');
+  if (AMap.Geocoder) {
+    var geo = new AMap.Geocoder();
+    geo.getAddress([lng, lat], function (status, result) {
+      if (status !== 'complete' || !result.regeocode) return;
+      var rc = result.regeocode;
+      var addr = rc.formattedAddress || '';
+      var nameEl = document.getElementById('pName');
+      var addrEl = document.getElementById('pAddr');
+      if (addr && !addrEl.value) addrEl.value = addr;
+      if (!nameEl.value) {
+        var nm = (rc.pois && rc.pois.length && rc.pois[0].name) ||
+          (rc.addressComponent && rc.addressComponent.township) || '';
+        if (nm) nameEl.value = nm;
+      }
+    });
+  }
+}
 
 var MARKER_COLORS = { place: '#00bfa5', food: '#f59e0b', flight: '#3b82f6', train: '#8b5cf6', hotel: '#ec4899' };
 
@@ -1156,12 +1341,12 @@ function planRoute(mode, from, to) {
   });
 }
 
-function drawPath(path, solid) {
+function drawPath(path, solid, master) {
   var line = new AMap.Polyline({
     path: path,
-    strokeColor: solid ? '#00a58e' : '#00bfa5',
-    strokeWeight: solid ? 5 : 4,
-    strokeOpacity: solid ? 0.9 : 0.5,
+    strokeColor: solid ? '#ff2d78' : '#ffa8cb',
+    strokeWeight: master ? 7 : (solid ? 5 : 4),
+    strokeOpacity: solid ? 0.95 : 0.55,
     strokeStyle: solid ? 'solid' : 'dashed',
     strokeDasharray: [8, 8]
   });
@@ -1170,11 +1355,54 @@ function drawPath(path, solid) {
   return line;
 }
 
+// 总览：把总路线 + 每天的点按顺序连成一条粉色大线
+function renderOverviewMap(pool, days) {
+  var seq = [];
+  (pool || []).forEach(function (s) { if (s.lat != null && s.lng != null) seq.push(s); });
+  (days || []).forEach(function (d) {
+    (d.stops || []).forEach(function (s) { if (s.lat != null && s.lng != null) seq.push(s); });
+  });
+  if (!seq.length) return;
+  var overlays = [];
+  seq.forEach(function (stop, i) {
+    var mk = new AMap.Marker({
+      position: [stop.lng, stop.lat],
+      content: '<div class="num-marker" style="background:#ff4d94">' + (i + 1) + '</div>',
+      anchor: 'center'
+    });
+    mk.setMap(map);
+    mk.on('click', function () {
+      var info = new AMap.InfoWindow({
+        content: '<b>' + stop.name + '</b>' + (stop.address ? '<br>' + stop.address : ''),
+        offset: new AMap.Pixel(0, -14)
+      });
+      info.open(map, mk.getPosition());
+    });
+    markers.push(mk);
+    overlays.push(mk);
+  });
+  for (var i = 0; i < seq.length - 1; i++) {
+    var a = seq[i], b = seq[i + 1];
+    var key = a.id + '_' + b.id;
+    if (routeCache[key]) drawPath(routeCache[key], true, true);
+    else drawPath([[a.lng, a.lat], [b.lng, b.lat]], false, true);
+  }
+  if (overlays.length === 1) map.setZoomAndCenter(11, [seq[0].lng, seq[0].lat]);
+  else map.setFitView(overlays, false, [50, 50, 50, 50]);
+}
+
 function renderMap() {
   if (!map || !amapReady) return;
   clearMapLayers();
   var days = getDays();
-  if (activeTab !== 'trip' || selDay === -1 || selDay >= days.length) return;
+  if (activeTab !== 'trip') return;
+  // 总览：显示整趟旅行的全部路线
+  if (selDay === -1) {
+    var trip = getCurrentTrip();
+    renderOverviewMap((trip && trip.pool) || [], days);
+    return;
+  }
+  if (selDay >= days.length) return;
   var day = days[selDay];
   var pts = [];
   var overlays = [];
@@ -1301,7 +1529,7 @@ function geocodeStop(dayIdx, stopIdx, query) {
 
 // ==================== 视图状态 ====================
 var activeTab = 'trip';
-var selDay = 0;
+var selDay = -1;
 var MODES = [
   ['walk', '🚶 步行'], ['bike', '🚴 骑行'], ['drive', '🚗 驾车'], ['taxi', '🚕 打车'],
   ['bus', '🚌 公交'], ['metro', '🚇 地铁'], ['train', '🚄 火车'], ['flight', '✈️ 飞机']
@@ -1362,6 +1590,17 @@ function dayDate(idx) {
 }
 var WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 function fmtMD(d) { return (d.getMonth() + 1) + '月' + d.getDate() + '日'; }
+function fmtDate(d) {
+  var m = String(d.getMonth() + 1), dd = String(d.getDate());
+  if (m.length < 2) m = '0' + m;
+  if (dd.length < 2) dd = '0' + dd;
+  return d.getFullYear() + '-' + m + '-' + dd;
+}
+function makeDays(n, depart) {
+  var arr = [];
+  for (var i = 0; i < n; i++) arr.push({ id: uid(), depart: i === 0 ? (depart || '') : '', departTime: '', stops: [], hotel: null });
+  return arr;
+}
 
 // ==================== 渲染 ====================
 var dayStrip = document.getElementById('dayStrip');
@@ -1398,33 +1637,45 @@ function renderTripSelect() {
 
 // 新建旅行
 document.getElementById('newTripBtn').addEventListener('click', function () {
-  var name = prompt('新旅行名称', '新旅行');
-  if (name === null) return;
-  name = name.trim() || '新旅行';
+  document.getElementById('ntName').value = '新旅行';
+  document.getElementById('ntDays').value = 3;
+  document.getElementById('ntStart').value = fmtDate(new Date());
+  openModal('modalNewTrip');
+  setTimeout(function () { document.getElementById('ntName').select(); }, 50);
+});
+
+document.getElementById('ntOk').addEventListener('click', function () {
+  var name = (document.getElementById('ntName').value || '').trim() || '新旅行';
+  var n = parseInt(document.getElementById('ntDays').value, 10);
+  if (!n || n < 1) n = 1;
+  if (n > 60) n = 60;
+  var start = document.getElementById('ntStart').value || fmtDate(new Date());
   var trip = {
     id: uid(),
     name: name,
     owner: currentUser,
     collaborators: [currentUser],
-    startDate: fmtDate(new Date()),
-    days: [{ id: uid(), depart: '', departTime: '', stops: [], hotel: null }],
+    startDate: start,
+    days: makeDays(n),
     favs: [],
     memo: '',
-    plans: []
+    plans: [],
+    pool: []
   };
   doc.transact(function () {
     ytrips.push([trip]);
     ymeta.set('currentTripId', trip.id);
   });
-  selDay = 0;
+  document.getElementById('modalNewTrip').style.display = 'none';
+  selDay = -1; // 先进总览排路线
   renderAll();
-  tip('已创建旅行：' + name);
+  tip('已创建「' + name + '」，共 ' + n + ' 天');
 });
 
 // 切换旅行
 document.getElementById('tripSelect').addEventListener('change', function (e) {
   doc.transact(function () { ymeta.set('currentTripId', e.target.value); });
-  selDay = 0;
+  selDay = -1;
   renderAll();
 });
 
@@ -1459,7 +1710,7 @@ document.getElementById('shareTripBtn').addEventListener('click', function () {
     cb.type = 'checkbox';
     cb.value = m;
     cb.style.width = 'auto';
-    cb.checked = (m === trip.owner) || (trip.collaborators || []).indexOf(m) >= 0;
+    cb.checked = (m === trip.owner) || tripMembers(trip).indexOf(m) >= 0;
     cb.disabled = (m === trip.owner);
     label.appendChild(cb);
     label.appendChild(document.createTextNode(m + (m === trip.owner ? '（创建者）' : '')));
@@ -1478,6 +1729,10 @@ document.getElementById('shareSave').addEventListener('click', function () {
   // 创建者始终保留
   if (chosen.indexOf(trip.owner) < 0) chosen.push(trip.owner);
   trip.collaborators = chosen;
+  // 关键：共享名单单独存一份，整份旅行数据回写时不会把它冲掉
+  doc.transact(function () {
+    ymeta.set('share:' + trip.id, JSON.stringify(chosen));
+  });
   updateCurrentTrip(trip);
   document.getElementById('modalShare').style.display = 'none';
   renderAll();
@@ -1526,6 +1781,25 @@ function renderDayStrip() {
   dayStrip.appendChild(addB);
 }
 
+// 鼠标在「第几天」这一条上滚动 → 前后切换天数
+dayStrip.addEventListener('wheel', function (e) {
+  if (activeTab !== 'trip') return;
+  var dy = e.deltaY || 0;
+  if (!dy) return;
+  e.preventDefault();
+  var days = getDays();
+  var cur = selDay + 1;            // 总览 -1 → 0
+  var next = cur + (dy > 0 ? 1 : -1);
+  if (next < 0) next = 0;
+  if (next > days.length) next = days.length;
+  var newSel = next - 1;
+  if (newSel === selDay) return;
+  selDay = newSel;
+  renderAll();
+  var el = dayStrip.querySelector('.day-pill.active');
+  if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+}, { passive: false });
+
 function renderContent() {
   contentArea.innerHTML = '';
   if (activeTab === 'trip') {
@@ -1537,19 +1811,299 @@ function renderContent() {
   else if (activeTab === 'exp') renderExpense();
 }
 
+// ==================== 总览：整体路线 ====================
+var poolDragIdx = -1;
+
+function assignPoolToDay(stopId, dayIdx) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  var trip = getCurrentTrip();
+  if (!trip) return;
+  var pool = trip.pool || [];
+  var i = -1;
+  for (var k = 0; k < pool.length; k++) { if (pool[k].id === stopId) { i = k; break; } }
+  if (i < 0) return;
+  if (!trip.days || !trip.days[dayIdx]) { tip('这天不存在', 1600); return; }
+  var stop = pool.splice(i, 1)[0];
+  trip.days[dayIdx].stops.push(stop);
+  updateCurrentTrip(trip);
+  selDay = dayIdx;
+  renderAll();
+  tip('「' + stop.name + '」已排到第 ' + (dayIdx + 1) + ' 天');
+  autoRouteAll();
+}
+
+function moveStopToPool(dayIdx, stopIdx) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  var trip = getCurrentTrip();
+  if (!trip) return;
+  var day = trip.days[dayIdx];
+  if (!day || !day.stops[stopIdx]) return;
+  var stop = day.stops.splice(stopIdx, 1)[0];
+  trip.pool = trip.pool || [];
+  trip.pool.push(stop);
+  updateCurrentTrip(trip);
+  renderAll();
+  tip('「' + stop.name + '」已退回总路线');
+}
+
+function removePoolStop(stopId) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  var trip = getCurrentTrip();
+  if (!trip) return;
+  trip.pool = (trip.pool || []).filter(function (s) { return s.id !== stopId; });
+  updateCurrentTrip(trip);
+  renderAll();
+}
+
+function distributePool() {
+  var trip = getCurrentTrip();
+  if (!trip || !(trip.pool || []).length) { tip('总路线里还没有点', 1800); return; }
+  var days = trip.days || [];
+  if (!days.length) { tip('先在顶部点「＋ 一天」创建天数', 2200); return; }
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  var n = days.length, pool = trip.pool.slice();
+  if (!confirm('把总路线的 ' + pool.length + ' 个点，按现在的顺序平均分到 ' + n + ' 天？\n（已排好的点不会动）')) return;
+  var base = Math.floor(pool.length / n), extra = pool.length % n, k = 0;
+  for (var i = 0; i < n; i++) {
+    var cnt = base + (i < extra ? 1 : 0);
+    for (var j = 0; j < cnt; j++) days[i].stops.push(pool[k++]);
+  }
+  trip.pool = [];
+  updateCurrentTrip(trip);
+  renderAll();
+  tip('已分到 ' + n + ' 天，点每天可以继续细化');
+}
+
+function setDayCount(n) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  n = parseInt(n, 10);
+  if (!n || n < 1) n = 1;
+  if (n > 60) n = 60;
+  var trip = getCurrentTrip();
+  if (!trip) return;
+  trip.days = trip.days || [];
+  if (n > trip.days.length) {
+    while (trip.days.length < n) trip.days.push({ id: uid(), depart: '', departTime: '', stops: [], hotel: null });
+  } else if (n < trip.days.length) {
+    var cut = trip.days.slice(n);
+    var hasData = cut.some(function (d) { return (d.stops || []).length > 0 || d.hotel; });
+    if (hasData && !confirm('后面 ' + cut.length + ' 天里还有内容，确定删掉吗？')) { renderAll(); return; }
+    trip.days.length = n;
+  }
+  updateCurrentTrip(trip);
+  if (selDay >= n) selDay = -1;
+  renderAll();
+  tip('已设为 ' + n + ' 天');
+}
+
+function makePoolCard(stop, idx) {
+  var card = document.createElement('div');
+  card.className = 'pool-card';
+
+  var num = document.createElement('div');
+  num.className = 'pool-num';
+  num.textContent = idx + 1;
+  num.title = '按住拖动排序';
+  num.draggable = true;
+  num.addEventListener('dragstart', function (e) {
+    if (!canEdit()) { e.preventDefault(); tip('你没有编辑权限', 1800); return; }
+    poolDragIdx = idx;
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/plain', String(idx)); } catch (err) {}
+    card.style.opacity = '0.45';
+  });
+  num.addEventListener('dragend', function () {
+    card.style.opacity = '1';
+    document.querySelectorAll('.pool-card').forEach(function (c) { c.classList.remove('over'); });
+  });
+  card.addEventListener('dragover', function (e) {
+    if (poolDragIdx < 0) return;
+    e.preventDefault();
+    card.classList.add('over');
+  });
+  card.addEventListener('dragleave', function () { card.classList.remove('over'); });
+  card.addEventListener('drop', function (e) {
+    e.preventDefault();
+    card.classList.remove('over');
+    if (poolDragIdx < 0 || poolDragIdx === idx) { poolDragIdx = -1; return; }
+    var trip = getCurrentTrip();
+    if (!trip) return;
+    var arr = (trip.pool || []).slice();
+    var moved = arr.splice(poolDragIdx, 1)[0];
+    arr.splice(idx, 0, moved);
+    trip.pool = arr;
+    poolDragIdx = -1;
+    // 顺序变了，旧路线缓存作废
+    Object.keys(routeCache).forEach(function (k) { delete routeCache[k]; });
+    updateCurrentTrip(trip);
+    renderAll();
+  });
+
+  var info = document.createElement('div');
+  info.className = 'pool-info';
+  var nm = document.createElement('div');
+  nm.className = 'pool-name';
+  nm.textContent = (TYPE_ICON[stop.type] || '📍') + ' ' + stop.name;
+  nm.title = '双击改名';
+  nm.addEventListener('dblclick', function () {
+    var v = prompt('修改名称', stop.name);
+    if (v && v.trim()) {
+      var trip = getCurrentTrip();
+      var s = trip ? findInTrip(trip, stop.id) : null;
+      if (s) { s.name = v.trim(); updateCurrentTrip(trip); renderAll(); }
+    }
+  });
+  info.appendChild(nm);
+  if (stop.address) {
+    var ad = document.createElement('div');
+    ad.className = 'pool-addr';
+    ad.textContent = stop.address;
+    info.appendChild(ad);
+  }
+
+  var sel = document.createElement('select');
+  sel.className = 'pool-day-sel';
+  sel.title = '排到哪一天';
+  var o0 = document.createElement('option');
+  o0.value = ''; o0.textContent = '排到…';
+  sel.appendChild(o0);
+  getDays().forEach(function (d, i) {
+    var o = document.createElement('option');
+    o.value = String(i);
+    o.textContent = '第 ' + (i + 1) + ' 天';
+    sel.appendChild(o);
+  });
+  sel.addEventListener('change', function () {
+    if (sel.value === '') return;
+    assignPoolToDay(stop.id, Number(sel.value));
+  });
+
+  var del = document.createElement('button');
+  del.className = 'pool-del';
+  del.textContent = '✕';
+  del.title = '从总路线删掉';
+  del.addEventListener('click', function () { removePoolStop(stop.id); });
+
+  card.appendChild(num);
+  card.appendChild(info);
+  card.appendChild(sel);
+  card.appendChild(del);
+  return card;
+}
+
 function renderOverview() {
-  var days = getDays();
-  if (!days.length) { contentArea.innerHTML = '<div style="color:#9ca3af;padding:30px;text-align:center">还没有行程，点「＋ 一天」开始</div>'; return; }
+  var trip = getCurrentTrip();
+  if (!trip) {
+    contentArea.innerHTML = '<div style="color:#9ca3af;padding:30px;text-align:center">没有可查看的旅行</div>';
+    return;
+  }
+  var days = trip.days || [];
+  var pool = trip.pool || [];
+
+  // ===== 整体路线 =====
+  var t1 = document.createElement('div');
+  t1.className = 'ov-sec-title';
+  t1.innerHTML = '🧭 整体路线 <span class="cnt">共 ' + pool.length + ' 个点 · 先定去哪、再定顺序（按住粉色编号拖动）</span><span class="line"></span>';
+  contentArea.appendChild(t1);
+
+  if (!pool.length) {
+    var ph = document.createElement('div');
+    ph.className = 'pool-empty';
+    ph.textContent = '这里还没点。搜索地点、或直接在地图上点一个地方，先把“想去的点”都加进来。';
+    contentArea.appendChild(ph);
+  } else {
+    pool.forEach(function (s, i) { contentArea.appendChild(makePoolCard(s, i)); });
+  }
+
+  var tools = document.createElement('div');
+  tools.className = 'ov-tools';
+  var bAdd = document.createElement('button');
+  bAdd.className = 'primary';
+  bAdd.textContent = '＋ 添加地点到总路线';
+  bAdd.addEventListener('click', function () {
+    mapPoint = null;
+    document.getElementById('pName').value = '';
+    document.getElementById('pAddr').value = '';
+    document.getElementById('pGeoStatus').style.display = 'none';
+    openModal('modalPlace');
+  });
+  tools.appendChild(bAdd);
+
+  if (pool.length && days.length) {
+    var bDis = document.createElement('button');
+    bDis.textContent = '按顺序平均分到 ' + days.length + ' 天';
+    bDis.addEventListener('click', distributePool);
+    tools.appendChild(bDis);
+  }
+
+  // 天数直接改
+  var dc = document.createElement('span');
+  dc.style.cssText = 'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#374151;padding-left:4px;';
+  dc.appendChild(document.createTextNode('共'));
+  var dcInput = document.createElement('input');
+  dcInput.type = 'number';
+  dcInput.min = '1';
+  dcInput.max = '60';
+  dcInput.value = days.length;
+  dcInput.style.cssText = 'width:48px;border:1px solid #e5e7eb;border-radius:6px;padding:5px 6px;font-size:12px;text-align:center;outline:none;';
+  dcInput.title = '改成几天（回车确认）';
+  dcInput.addEventListener('change', function () { setDayCount(dcInput.value); });
+  dcInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') setDayCount(dcInput.value); });
+  dc.appendChild(dcInput);
+  dc.appendChild(document.createTextNode('天'));
+  tools.appendChild(dc);
+
+  contentArea.appendChild(tools);
+
+  // ===== 每天安排 =====
+  var t2 = document.createElement('div');
+  t2.className = 'ov-sec-title';
+  t2.innerHTML = '📅 每天安排 <span class="cnt">点某天进入细节</span><span class="line"></span>';
+  contentArea.appendChild(t2);
+
+  if (!days.length) {
+    var nd = document.createElement('div');
+    nd.className = 'pool-empty';
+    nd.textContent = '还没有天数，点顶部「＋ 一天」';
+    contentArea.appendChild(nd);
+    return;
+  }
+
   days.forEach(function (d, i) {
     var dd = dayDate(i);
     var box = document.createElement('div');
     box.className = 'ov-day';
-    var names = d.stops.map(function (s) { return s.name; }).join(' → ') || '（空）';
-    box.innerHTML = '<div class="ov-head">第 ' + (i + 1) + ' 天 · ' + fmtMD(dd) + ' ' + WEEK[dd.getDay()] + '</div>' +
-      '<div class="ov-body">' + names + '</div>' +
-      (d.hotel ? '<div class="ov-hotel">🏨 ' + d.hotel.name + '</div>' : '');
-    box.style.cursor = 'pointer';
-    box.addEventListener('click', function () { selDay = i; renderAll(); });
+    var head = document.createElement('div');
+    head.className = 'ov-head';
+    head.textContent = '第 ' + (i + 1) + ' 天 · ' + fmtMD(dd) + ' ' + WEEK[dd.getDay()] + (d.depart ? ' · 从 ' + d.depart : '');
+    box.appendChild(head);
+
+    var chips = document.createElement('div');
+    chips.className = 'ov-day-stops';
+    if (!d.stops.length) {
+      var e = document.createElement('span');
+      e.style.cssText = 'font-size:12px;color:#9ca3af';
+      e.textContent = '（空）';
+      chips.appendChild(e);
+    }
+    d.stops.forEach(function (s, si) {
+      var chip = document.createElement('span');
+      chip.className = 'ov-chip';
+      chip.textContent = (si + 1) + '. ' + s.name;
+      chip.title = '点击进入第 ' + (i + 1) + ' 天';
+      chip.addEventListener('click', function () { selDay = i; renderAll(); });
+      chips.appendChild(chip);
+    });
+    box.appendChild(chips);
+    if (d.hotel) {
+      var h = document.createElement('div');
+      h.className = 'ov-hotel';
+      h.textContent = '🏨 ' + d.hotel.name;
+      box.appendChild(h);
+    }
+    box.addEventListener('click', function (e) {
+      if (e.target === box || e.target === head) { selDay = i; renderAll(); }
+    });
     contentArea.appendChild(box);
   });
 }
@@ -1644,6 +2198,11 @@ function renderDay() {
   menu.querySelectorAll('.add-menu-item').forEach(function (it) {
     it.addEventListener('click', function () {
       menu.style.display = 'none';
+      if (it.dataset.modal === 'modalPlace') {
+        // 从「＋添加」进来时清掉上次地图选点，避免串坐标
+        mapPoint = null;
+        pickedPlace = null;
+      }
       openModal(it.dataset.modal);
     });
   });
@@ -1733,6 +2292,12 @@ function makeStopCard(day, stop, idx) {
     });
     actions.appendChild(b);
   });
+  var back = document.createElement('button');
+  back.textContent = '↩';
+  back.title = '移回总路线';
+  back.addEventListener('click', function () { moveStopToPool(selDay, idx); });
+  actions.appendChild(back);
+
   var del = document.createElement('button');
   del.className = 'del';
   del.textContent = '✕';
@@ -1968,25 +2533,32 @@ function renderFavTab() {
 function makeFavCard(f) {
   var card = document.createElement('div');
   card.className = 'fav-card';
-  card.innerHTML = '<div><div class="f-name">📍 ' + f.name + '</div>' +
+  card.innerHTML = '<div><div class="f-name">' +
+    (f.lat != null ? '📍' : '❔') + ' ' + f.name + '</div>' +
     (f.address ? '<div class="f-addr">' + f.address + '</div>' : '') + '</div>';
 
   var add = document.createElement('button');
   add.className = 'f-add';
-  add.textContent = '＋ 加入行程';
+  add.textContent = '＋ 加入';
+  add.title = selDay === -1 ? '加入总路线' : '加入第 ' + (selDay + 1) + ' 天';
   add.addEventListener('click', function () {
-    var days = getDays();
-    var target = selDay === -1 ? days.length - 1 : selDay;
-    if (target < 0) { alert('先添加一天'); return; }
-    var day = days[target];
-    var stop = { id: uid(), type: 'place', name: f.name, address: f.address || '', duration: 60, detail: '', transport: null };
-    day.stops.push(stop);
-    updateDay(target, day);
-    selDay = target;
+    var stop = {
+      id: uid(), type: 'place', name: f.name, address: f.address || '',
+      duration: 60, detail: '', transport: null,
+      lat: f.lat, lng: f.lng
+    };
+    var t = addStop(stop);
+    if (t === null) return;
     activeTab = 'trip';
-    renderAll();
-    tip('已加入第 ' + (target + 1) + ' 天');
-    geocodeStop(target, day.stops.length - 1, f.name + ' ' + (f.address || ''));
+    if (t === -1) { selDay = -1; renderAll(); tip('「' + f.name + '」已加入总路线'); }
+    else { selDay = t; renderAll(); tip('「' + f.name + '」已加入第 ' + (t + 1) + ' 天'); }
+    if (stop.lat == null) {
+      geocodeInto(stop.id, f.name + ' ' + (f.address || '')).then(function (ok) {
+        if (!ok) tip('「' + f.name + '」定位失败，可在总览里双击后重新搜索', 3500);
+      });
+    } else if (t >= 0) {
+      autoRouteAll();
+    }
   });
 
   var del = document.createElement('button');
@@ -2319,10 +2891,23 @@ document.querySelectorAll('.m-link[data-url], .link-card[data-url]').forEach(fun
   el.addEventListener('click', function () { window.open(el.dataset.url, '_blank'); });
 });
 
-function addStop(stop) {
+// target：-1 = 总路线（未分天），>=0 = 第 N 天
+function currentAddTarget() { return selDay === -1 ? -1 : selDay; }
+
+function addStop(stop, target) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return null; }
+  if (target === undefined) target = currentAddTarget();
+  var trip = getCurrentTrip();
+  if (!trip) return null;
+  if (target === -1) {
+    trip.pool = trip.pool || [];
+    trip.pool.push(stop);
+    updateCurrentTrip(trip);
+    renderAll();
+    return -1;
+  }
   var days = getDays();
-  var target = selDay === -1 ? days.length - 1 : selDay;
-  if (target < 0) { alert('先添加一天'); return -1; }
+  if (target < 0 || target >= days.length) { alert('先添加一天'); return null; }
   var day = days[target];
   day.stops.push(stop);
   updateDay(target, day);
@@ -2335,6 +2920,7 @@ function addStop(stop) {
 
 // ==================== 地点搜索联想 ====================
 var pickedPlace = null;
+var mapPoint = null; // 地图上点出来的坐标
 var pSug = document.getElementById('pSug');
 var pNameInput = document.getElementById('pName');
 var sugTimer = null;
@@ -2370,6 +2956,7 @@ pNameInput.addEventListener('input', function () {
           };
           pNameInput.value = poi.name;
           document.getElementById('pAddr').value = addrText;
+          mapPoint = null;
           pSug.style.display = 'none';
           var gs = document.getElementById('pGeoStatus');
           gs.textContent = '✅ 已定位';
@@ -2411,34 +2998,45 @@ function collectPlace() {
   if (pickedPlace && pickedPlace.name === name) {
     s.lat = pickedPlace.lat;
     s.lng = pickedPlace.lng;
+  } else if (mapPoint) {
+    // 地图上点选的位置
+    s.lat = mapPoint.lat;
+    s.lng = mapPoint.lng;
   }
+  mapPoint = null;
   return s;
 }
 
+function geocodeInto(id, query) {
+  return geocode(query).then(function (res) {
+    if (!res) return false;
+    var trip = getCurrentTrip();
+    if (!trip) return false;
+    var s = findInTrip(trip, id);
+    if (!s) return false;
+    s.lat = res.lat; s.lng = res.lng;
+    if (!s.address && res.label) s.address = res.label.slice(0, 40);
+    updateCurrentTrip(trip);
+    renderAll();
+    return true;
+  });
+}
+
 function afterPlaceAdded(stop, target) {
-  var days = getDays();
-  var idx = days[target].stops.length - 1;
   document.getElementById('modalPlace').style.display = 'none';
   if (stop.lat != null) {
     tip('已添加并定位 ' + stop.name);
     renderAll();
+    if (target >= 0) autoRouteAll();
     return;
   }
   tip('已添加 ' + stop.name + '，正在定位…', 2200);
-  geocode(stop.name + ' ' + stop.address).then(function (res) {
-    var days2 = getDays();
-    var day = days2[target];
-    if (!day || !day.stops[idx]) return;
-    var s = day.stops[idx];
-    if (s.id !== stop.id) return;
-    if (res) {
-      s.lat = res.lat; s.lng = res.lng;
-      if (!s.address && res.label) s.address = res.label.slice(0, 40);
-      updateDay(target, day);
-      renderAll();
+  geocodeInto(stop.id, stop.name + ' ' + (stop.address || '')).then(function (ok) {
+    if (ok) {
       tip('已定位 ' + stop.name);
+      if (target >= 0) autoRouteAll();
     } else {
-      tip('「' + stop.name + '」定位失败，可点卡片上「点击地图设位置」手动标注', 4000);
+      tip('「' + stop.name + '」定位失败，可在地图上点它重新定位', 4000);
     }
   });
 }
@@ -2447,14 +3045,14 @@ document.getElementById('pOk').addEventListener('click', function () {
   var s = collectPlace();
   if (!s) return;
   var t = addStop(s);
-  if (t >= 0) afterPlaceAdded(s, t);
+  if (t !== null) afterPlaceAdded(s, t);
 });
 document.getElementById('pAddFav').addEventListener('click', function () {
   var s = collectPlace();
   if (!s) return;
-  addFav({ id: uid(), name: s.name, address: s.address });
+  addFav({ id: uid(), name: s.name, address: s.address, lat: s.lat, lng: s.lng });
   var t = addStop(s);
-  if (t >= 0) afterPlaceAdded(s, t);
+  if (t !== null) afterPlaceAdded(s, t);
 });
 
 document.getElementById('fOk').addEventListener('click', function () {
@@ -2474,11 +3072,10 @@ document.getElementById('fOk').addEventListener('click', function () {
   var stop = { id: uid(), type: 'flight', name: '航班 ' + no, address: '', duration: mins, detail: detail, transport: null,
     price: price === '' ? null : Number(price), paidBy: price === '' ? '' : document.getElementById('fPayer').value };
   var t = addStop(stop);
-  if (t >= 0) {
+  if (t !== null) {
     document.getElementById('modalFlight').style.display = 'none';
     tip('已添加航班 ' + no + '，正在定位出发地…', 2200);
-    var days = getDays();
-    geocodeStop(t, days[t].stops.length - 1, from);
+    geocodeInto(stop.id, from);
   }
 });
 
@@ -2505,26 +3102,27 @@ document.getElementById('tOk').addEventListener('click', function () {
   var stop = { id: uid(), type: 'train', name: '列车 ' + no, address: '', duration: mins, detail: detail, transport: null, overnight: !!next,
     price: price === '' ? null : Number(price), paidBy: price === '' ? '' : document.getElementById('tPayer').value };
   var t = addStop(stop);
-  if (t < 0) return;
+  if (t === null) return;
 
   document.getElementById('modalTrain').style.display = 'none';
   tip('已添加列车 ' + no, 2200);
-  var days = getDays();
-  geocodeStop(t, days[t].stops.length - 1, from + '站');
+  geocodeInto(stop.id, from + '站');
 
   if (next) {
     var trip = getCurrentTrip();
     if (trip) {
-      if (trip.days.length <= t + 1) {
-        trip.days.push({ id: uid(), depart: to, departTime: arr, stops: [], hotel: null });
-      } else {
-        trip.days[t + 1].depart = to;
-        trip.days[t + 1].departTime = arr;
+      if (t >= 0) {
+        if (trip.days.length <= t + 1) {
+          trip.days.push({ id: uid(), depart: to, departTime: arr, stops: [], hotel: null });
+        } else {
+          trip.days[t + 1].depart = to;
+          trip.days[t + 1].departTime = arr;
+        }
+        updateCurrentTrip(trip);
       }
-      updateCurrentTrip(trip);
     }
     renderAll();
-    tip('次日到达：已把「' + to + '」设为第 ' + (t + 2) + ' 天出发地 ' + (arr || ''), 4000);
+    tip('次日到达：已把「' + to + '」设为出发地 ' + (arr || ''), 4000);
   }
 });
 
@@ -2549,17 +3147,56 @@ document.getElementById('hOk').addEventListener('click', function () {
   tip('已设置住宿：' + name);
 });
 
-// ==================== 右侧搜索（站内联想，直接加入行程） ====================
+// ==================== 右侧搜索（站内联想，直接加入行程 / 收藏） ====================
 var rsSug = document.getElementById('rsSug');
 var rsInput = document.getElementById('amapInput');
 var rsTimer = null;
+
+function isFaved(name) {
+  return getFavs().some(function (f) { return f.name === name; });
+}
+
+function sucItem(poi, listEl, opts) {
+  var addrText = (typeof poi.address === 'string' ? poi.address : '') ||
+    ((poi.pname || '') + (poi.cityname || '') + (poi.adname || ''));
+  var item = document.createElement('div');
+  item.className = 'sug-item';
+  var nm = document.createElement('div');
+  nm.className = 's-name';
+  nm.textContent = poi.name;
+  var ad = document.createElement('div');
+  ad.className = 's-addr';
+  ad.textContent = addrText;
+  item.appendChild(nm);
+  item.appendChild(ad);
+
+  if (opts && opts.fav) {
+    var star = document.createElement('button');
+    star.className = 's-star' + (isFaved(poi.name) ? ' on' : '');
+    star.textContent = isFaved(poi.name) ? '★' : '☆';
+    star.title = '收藏这个地点';
+    star.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      addFav({
+        id: uid(), name: poi.name, address: addrText,
+        lat: poi.location.getLat(), lng: poi.location.getLng()
+      });
+      star.textContent = '★';
+      star.classList.add('on');
+      renderRightFavs();
+      tip('已收藏：' + poi.name);
+    });
+    item.appendChild(star);
+  }
+  return { el: item, addr: addrText };
+}
 
 rsInput.addEventListener('input', function () {
   clearTimeout(rsTimer);
   var kw = rsInput.value.trim();
   if (!kw) { rsSug.style.display = 'none'; return; }
   if (!placeSearch) {
-    rsSug.innerHTML = '<div class="sug-empty">地图未加载，无法联想。可直接点「网页搜」或者用「＋添加→地点」</div>';
+    rsSug.innerHTML = '<div class="sug-empty">地图还没加载好，稍等几秒再试。也可以用左侧「＋添加→地点」</div>';
     rsSug.style.display = 'block';
     return;
   }
@@ -2573,28 +3210,30 @@ rsInput.addEventListener('input', function () {
         return;
       }
       pois.forEach(function (poi) {
-        var item = document.createElement('div');
-        item.className = 'sug-item';
-        var addrText = (typeof poi.address === 'string' ? poi.address : '') || ((poi.pname || '') + (poi.cityname || '') + (poi.adname || ''));
-        item.innerHTML = '<div class="s-name">' + poi.name + '</div><div class="s-addr">' + addrText + '</div>';
-        item.addEventListener('click', function () {
+        var built = sucItem(poi, rsSug, { fav: true });
+        built.el.addEventListener('click', function () {
           if (!canEdit()) { tip('你没有编辑权限', 2000); rsSug.style.display = 'none'; return; }
           var stop = {
-            id: uid(), type: 'place', name: poi.name, address: addrText,
+            id: uid(), type: 'place', name: poi.name, address: built.addr,
             duration: 60, detail: '', transport: null,
             lat: poi.location.getLat(), lng: poi.location.getLng()
           };
           var t = addStop(stop);
           rsSug.style.display = 'none';
           rsInput.value = '';
-          if (t >= 0) {
-            tip('已加入第 ' + (t + 1) + ' 天：' + poi.name);
-            activeTab = 'trip';
+          if (t === null) return;
+          activeTab = 'trip';
+          if (t === -1) {
+            selDay = -1;
+            renderAll();
+            tip('已加入总路线：' + poi.name);
+          } else {
             selDay = t;
             renderAll();
+            tip('已加入第 ' + (t + 1) + ' 天：' + poi.name);
           }
         });
-        rsSug.appendChild(item);
+        rsSug.appendChild(built.el);
       });
       rsSug.style.display = 'block';
     });
@@ -2604,14 +3243,10 @@ rsInput.addEventListener('blur', function () {
   setTimeout(function () { rsSug.style.display = 'none'; }, 200);
 });
 rsInput.addEventListener('keydown', function (e) {
-  if (e.key === 'Enter') {
-    var kw = rsInput.value.trim();
-    if (kw) window.open('https://www.amap.com/search?query=' + encodeURIComponent(kw), '_blank');
-  }
-});
-document.getElementById('amapBtn').addEventListener('click', function () {
-  var kw = document.getElementById('amapInput').value.trim();
-  window.open('https://www.amap.com/search?query=' + encodeURIComponent(kw || ''), '_blank');
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  var first = rsSug.querySelector('.sug-item');
+  if (first) first.click();
 });
 
 // ==================== 页签 ====================
@@ -2635,6 +3270,7 @@ document.getElementById('exportBtn').addEventListener('click', function () {
     title: getMeta('title', ''),
     startDate: getMeta('startDate', ''),
     days: getDays(),
+    pool: getPool(),
     favorites: getFavs(),
     plans: getPlans(),
     memo: getMemo()
