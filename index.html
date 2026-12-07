@@ -2935,6 +2935,14 @@ document.querySelectorAll('[data-close]').forEach(function (b) {
     b.closest('.modal-mask').style.display = 'none';
   });
 });
+// 取消/关闭「添加地点」时，清掉地图上临时放的＋标记
+document.getElementById('modalPlace').addEventListener('click', function (e) {
+  var closing = (e.target === e.currentTarget) ||
+    (e.target.closest && e.target.closest('[data-close]'));
+  if (!closing) return;
+  mapPoint = null;
+  if (mapPlusMarker) { map.remove(mapPlusMarker); mapPlusMarker = null; }
+});
 document.querySelectorAll('.modal-mask').forEach(function (mask) {
   mask.addEventListener('click', function (e) {
     if (e.target === mask) mask.style.display = 'none';
