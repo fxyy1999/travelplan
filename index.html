@@ -296,8 +296,8 @@
   .cmp-table td.row-label { background: #fafafa; color: var(--text-sub); text-align: left; }
 
   /* ===== 右侧地图区 ===== */
-  #rightPanel { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
-  #mapWrap { flex: 1; position: relative; min-height: 320px; }
+  #rightPanel { flex: 1; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+  #mapWrap { flex: 1; position: relative; min-height: 0; }
   #map { position: absolute; inset: 0; background: #e5e7eb; }
   #mapHint {
     position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
@@ -334,9 +334,21 @@
     font-size: 13px; width: 26px; height: 26px;
   }
   #rightBottom {
-    height: 240px; overflow-y: auto; padding: 14px 18px;
+    position: absolute; left: 0; right: 0; bottom: 0;
+    height: 260px; max-height: 72%;
+    overflow-y: auto; padding: 14px 18px;
     border-top: 1px solid var(--border); background: var(--bg);
+    z-index: 450; display: none;
+    box-shadow: 0 -8px 24px rgba(0,0,0,.16);
+    border-radius: 14px 14px 0 0;
   }
+  #panelToggle {
+    position: absolute; right: 10px; bottom: 10px; z-index: 500;
+    background: #fff; border: 1px solid var(--border); border-radius: 999px;
+    padding: 8px 14px; font-size: 12px; font-weight: 600; cursor: pointer;
+    color: #374151; box-shadow: 0 2px 10px rgba(0,0,0,.15);
+  }
+  #panelToggle:hover { border-color: var(--green); color: var(--green-dark); }
   .rp-title { font-size: 13px; font-weight: 700; color: var(--text); margin: 0 0 8px; }
   .link-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-bottom: 14px; }
   .link-card {
@@ -512,6 +524,46 @@
   }
   .map-plus:hover { background: #e93a82; }
 
+  /* 点地图后的定位红点 */
+  .map-pick-pin {
+    position: relative;
+    width: 14px; height: 14px; border-radius: 50%;
+    background: #ff2d78; border: 3px solid #fff;
+    box-shadow: 0 0 0 2px rgba(255,45,120,.35), 0 2px 8px rgba(0,0,0,.35);
+    box-sizing: content-box;
+  }
+  .map-pick-pin::after {
+    content: ''; position: absolute; left: 50%; top: 100%;
+    width: 2px; height: 12px; background: rgba(255,45,120,.5);
+    transform: translateX(-50%);
+  }
+
+  /* 点地图后识别出的地点卡片 */
+  .map-pick {
+    position: absolute; z-index: 40; width: 300px; max-width: calc(100% - 16px);
+    background: #fff; border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.22);
+    padding: 12px; font-size: 13px; text-align: left;
+  }
+  .mp-head { display: flex; align-items: flex-start; gap: 8px; }
+  .mp-name { font-weight: 700; font-size: 15px; color: #111827; flex: 1; line-height: 1.3; }
+  .mp-close { border: none; background: none; color: #9ca3af; font-size: 16px; cursor: pointer; line-height: 1; padding: 0; }
+  .mp-close:hover { color: #ef4444; }
+  .mp-tag { font-size: 11px; color: #6b7280; margin-top: 3px; }
+  .mp-addr { font-size: 12px; color: #4b5563; margin-top: 6px; line-height: 1.5; }
+  .mp-alts { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 5px; }
+  .mp-alt { font-size: 11px; background: #f3f4f6; border-radius: 20px; padding: 3px 9px; cursor: pointer; color: #374151; }
+  .mp-alt:hover, .mp-alt.on { background: #ffe0ee; color: #d61c68; }
+  .mp-row { display: flex; gap: 6px; margin-top: 10px; align-items: center; }
+  .mp-row select { flex: 1; min-width: 0; border: 1px solid #e5e7eb; border-radius: 8px; padding: 7px 8px; font-size: 12px; background: #fff; outline: none; }
+  .mp-btn { border: none; border-radius: 8px; padding: 8px 12px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .mp-btn.add { background: #ff2d78; color: #fff; }
+  .mp-btn.add:hover { background: #e93a82; }
+  .mp-btn.fav { background: #fff7ed; color: #b45309; border: 1px solid #fde68a; }
+  .mp-btn.fav:hover { background: #ffedd5; }
+  .mp-btn.edit { background: #f3f4f6; color: #374151; }
+  .mp-btn.edit:hover { background: #e5e7eb; }
+  .mp-loading { font-size: 12px; color: #9ca3af; padding: 8px 2px; }
+
   /* 联想结果上的收藏星 */
   .sug-item { position: relative; }
   .sug-item .s-star {
@@ -557,8 +609,10 @@
   <aside id="rightPanel">
     <div id="mapWrap">
       <div id="map"></div>
-      <div id="mapHint">点地图任意位置 → 出现 ＋ → 加入总路线</div>
+      <div id="mapHint">点地图任意位置 → 识别附近地点 → 加入总路线或某一天</div>
+      <div id="mapPick" class="map-pick" style="display:none;"></div>
       <button id="mapGear">⚙️ 地图设置</button>
+      <button id="panelToggle" title="搜索地点 / 收藏 / 常用链接">🔍 搜索 · 收藏 · 链接</button>
       <div id="mapSetup">
         <div class="ms-box">
           <h3>🗺️ 配置高德地图 Key</h3>
@@ -1219,8 +1273,11 @@ function loadAMap() {
           return;
         }
         if (!canEdit()) return;
-        // 直接按“地点”打开添加框（不用再点一次 ＋）
-        openPlaceAt(e.lnglat.getLng(), e.lnglat.getLat());
+        // 点地图 → 识别附近地点，弹卡片让用户选加入方式
+        pickAt(e.lnglat.getLng(), e.lnglat.getLat());
+      });
+      map.on('moveend', function () {
+        if (pickPoint) positionPickCard(pickPoint.lng, pickPoint.lat);
       });
       amapReady = true;
       renderMap();
@@ -1265,6 +1322,14 @@ document.getElementById('syncServerSave').addEventListener('click', function () 
   try { localStorage.setItem('trip-sync-server', v); } catch (e) {}
   location.reload();
 });
+// 搜索/收藏/链接面板：默认收起，需要时再展开，不占地图空间
+document.getElementById('panelToggle').addEventListener('click', function () {
+  var b = document.getElementById('rightBottom');
+  var open = b.style.display === 'block';
+  b.style.display = open ? 'none' : 'block';
+  this.textContent = open ? '🔍 搜索 · 收藏 · 链接' : '✕ 收起搜索面板';
+  this.style.bottom = open ? '10px' : '274px';
+});
 document.getElementById('roomGo').addEventListener('click', function () {
   var v = document.getElementById('roomInput').value.trim();
   if (!v) return;
@@ -1277,6 +1342,238 @@ document.getElementById('roomGo').addEventListener('click', function () {
 
 function showMapHint() { document.getElementById('mapHint').style.display = 'block'; }
 function hideMapHint() { document.getElementById('mapHint').style.display = 'none'; }
+
+// ==================== 点地图 → 识别附近地点 → 选择加入方式 ====================
+var pickPoint = null;   // 点击的坐标
+var pickPois = [];      // 附近候选地点
+var pickSel = 0;        // 当前选中第几个
+var pickAddress = '';   // 点击点的地址
+var pickArea = '';      // 省市区域
+
+var pickMarker = null;
+function clearPickMarker() {
+  if (pickMarker) { map.remove(pickMarker); pickMarker = null; }
+}
+function closePick() {
+  var card = document.getElementById('mapPick');
+  if (card) card.style.display = 'none';
+  clearPickMarker();
+  pickPoint = null;
+}
+
+function positionPickCard(lng, lat) {
+  var card = document.getElementById('mapPick');
+  var wrap = document.getElementById('mapWrap');
+  if (!card || !wrap || !map) return;
+  var px = map.lngLatToContainer(new AMap.LngLat(lng, lat));
+  var w = wrap.clientWidth, h = wrap.clientHeight;
+  var cw = card.offsetWidth || 300, ch = card.offsetHeight || 190;
+  var left = Math.min(Math.max(8, px.x - cw / 2), Math.max(8, w - cw - 8));
+  var top = px.y + 22;
+  if (top + ch > h - 8) top = Math.max(8, px.y - ch - 22);
+  card.style.left = left + 'px';
+  card.style.top = top + 'px';
+}
+
+// 把「广州南站(A22-A23检票口)」「广州南站地铁站B口」合并为「广州南站」
+function pickBaseName(name) {
+  var s = String(name || '').trim();
+  if (!s) return '这个位置';
+  // 去掉括号里的说明
+  s = s.replace(/[（(][^）)]*[）)]\s*$/, '').trim();
+  // 去掉尾部的「进站口/出站口/检票口/候车室/出入口」
+  s = s.replace(/\s*[A-Za-z]?\d*(?:[-A-Za-z0-9]*)?\s*(?:出入口|出口|入口|进站口|出站口|检票口|候车室)\s*$/, '').trim();
+  // 去掉「B口 / A1口」这种
+  s = s.replace(/\s*[A-Za-z]{1,2}\d{0,3}\s*口\s*$/, '').trim();
+  // 去掉结尾的「地铁站 / 公交站 / 停车场」
+  s = s.replace(/\s*(地铁站|公交站|停车场)\s*$/, '').trim();
+  return s || String(name).trim();
+}
+
+function pickAt(lng, lat) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  pickPoint = { lng: lng, lat: lat };
+  pickPois = [];
+  pickSel = 0;
+  pickAddress = '';
+  pickArea = '';
+  // 在点击处放一个红点，明确“我点的是这里”
+  clearPickMarker();
+  pickMarker = new AMap.Marker({
+    position: [lng, lat], anchor: 'center', zIndex: 320,
+    content: '<div class="map-pick-pin"></div>'
+  });
+  pickMarker.setMap(map);
+  var card = document.getElementById('mapPick');
+  card.style.display = 'block';
+  card.innerHTML = '<div class="mp-loading">正在识别这个位置附近的地点…</div>';
+  positionPickCard(lng, lat);
+  if (!AMap.Geocoder) { card.innerHTML = '<div class="mp-loading">地图组件还没就绪，稍后再点一次</div>'; return; }
+  var geo = new AMap.Geocoder({ radius: 1000, extensions: 'all' });
+  geo.getAddress([lng, lat], function (status, result) {
+    if (!pickPoint) return;
+    if (status !== 'complete' || !result.regeocode) {
+      pickPois = [{ name: '这个位置', address: '', distance: 0, type: '', lat: lat, lng: lng }];
+      renderPickCard();
+      return;
+    }
+    var rc = result.regeocode;
+    pickAddress = rc.formattedAddress || '';
+    var ac = rc.addressComponent || {};
+    pickArea = (ac.province || '') + (ac.city || '') + (ac.district || '');
+    pickPois = (rc.pois || []).map(function (p) {
+      return {
+        id: p.id, name: p.name, address: p.address || '',
+        distance: p.distance, type: p.type || '',
+        lat: p.location ? p.location.getLat() : lat,
+        lng: p.location ? p.location.getLng() : lng
+      };
+    });
+    pickPois.sort(function (a, b) { return (a.distance || 0) - (b.distance || 0); });
+    // 同一个车站/商场会有很多“B口/检票口/分店”的结果，合并成一条主地点
+    var groups = {}, order = [];
+    pickPois.forEach(function (p) {
+      var base = pickBaseName(p.name);
+      if (!groups[base]) { groups[base] = []; order.push(base); }
+      groups[base].push(p);
+    });
+    pickPois = order.map(function (base) {
+      var arr = groups[base];
+      var best = arr[0];
+      arr.forEach(function (p) {
+        if (String(p.name || '').length < String(best.name || '').length) best = p;
+      });
+      return {
+        id: best.id, name: base,
+        address: best.address || pickAddress,
+        distance: best.distance, type: best.type || '',
+        lat: best.lat, lng: best.lng
+      };
+    }).slice(0, 6);
+    // 始终保留“就是这里”这个精确点选项，避免附近没有合适 POI 时无从下手
+    pickPois.push({
+      name: pickAddress ? '这里：' + pickAddress : '这里（地图点选的位置）',
+      address: pickAddress, distance: 0, type: '精确点选', lat: lat, lng: lng
+    });
+    renderPickCard();
+  });
+}
+
+function renderPickCard() {
+  var card = document.getElementById('mapPick');
+  if (!card || !pickPois.length || !pickPoint) return;
+  card.innerHTML = '';
+  var poi = pickPois[pickSel] || pickPois[0];
+
+  var head = document.createElement('div');
+  head.className = 'mp-head';
+  var nm = document.createElement('div');
+  nm.className = 'mp-name';
+  nm.textContent = '📍 ' + poi.name;
+  var close = document.createElement('button');
+  close.className = 'mp-close';
+  close.textContent = '✕';
+  close.title = '关闭';
+  close.addEventListener('click', closePick);
+  head.appendChild(nm);
+  head.appendChild(close);
+  card.appendChild(head);
+
+  var tag = document.createElement('div');
+  tag.className = 'mp-tag';
+  var parts = [];
+  if (poi.type) parts.push(String(poi.type).split(';')[0]);
+  if (poi.distance != null) parts.push('距点击点约 ' + Math.round(poi.distance) + ' 米');
+  if (!parts.length && pickArea) parts.push(pickArea);
+  tag.textContent = parts.join(' · ');
+  if (tag.textContent) card.appendChild(tag);
+
+  var addr = document.createElement('div');
+  addr.className = 'mp-addr';
+  addr.textContent = poi.address || pickAddress || '';
+  card.appendChild(addr);
+
+  if (pickPois.length > 1) {
+    var alts = document.createElement('div');
+    alts.className = 'mp-alts';
+    pickPois.forEach(function (p, i) {
+      if (i === pickSel) return;
+      var chip = document.createElement('span');
+      chip.className = 'mp-alt';
+      chip.textContent = p.name;
+      chip.title = p.address || '';
+      chip.addEventListener('click', function () {
+        pickSel = i;
+        renderPickCard();
+      });
+      alts.appendChild(chip);
+    });
+    card.appendChild(alts);
+  }
+
+  // 加入目标：总路线 / 第 N 天（由用户自己选）
+  var row = document.createElement('div');
+  row.className = 'mp-row';
+  var sel = document.createElement('select');
+  sel.title = '加入到哪里';
+  var oPool = document.createElement('option');
+  oPool.value = '-1';
+  oPool.textContent = '加入总路线（先不定哪天）';
+  sel.appendChild(oPool);
+  getDays().forEach(function (d, i) {
+    var o = document.createElement('option');
+    o.value = String(i);
+    o.textContent = '加入第 ' + (i + 1) + ' 天';
+    sel.appendChild(o);
+  });
+  sel.value = String(currentAddTarget());
+  row.appendChild(sel);
+
+  var addBtn = document.createElement('button');
+  addBtn.className = 'mp-btn add';
+  addBtn.textContent = '＋ 加入';
+  addBtn.addEventListener('click', function () {
+    var target = Number(sel.value);
+    var stop = {
+      id: uid(), type: 'place', name: poi.name, address: poi.address || pickAddress,
+      duration: 60, detail: '', transport: null, lat: poi.lat, lng: poi.lng
+    };
+    var t = addStop(stop, target);
+    if (t === null) return;
+    closePick();
+    activeTab = 'trip';
+    if (t === -1) { selDay = -1; renderAll(); tip('「' + poi.name + '」已加入总路线'); }
+    else { selDay = t; renderAll(); tip('「' + poi.name + '」已加入第 ' + (t + 1) + ' 天'); }
+  });
+  row.appendChild(addBtn);
+  card.appendChild(row);
+
+  var row2 = document.createElement('div');
+  row2.className = 'mp-row';
+  var favBtn = document.createElement('button');
+  favBtn.className = 'mp-btn fav';
+  favBtn.textContent = '☆ 收藏';
+  favBtn.addEventListener('click', function () {
+    addFav({ id: uid(), name: poi.name, address: poi.address || pickAddress, lat: poi.lat, lng: poi.lng });
+    favBtn.textContent = '★ 已收藏';
+    favBtn.disabled = true;
+    tip('已收藏：' + poi.name);
+  });
+  row2.appendChild(favBtn);
+
+  var editBtn = document.createElement('button');
+  editBtn.className = 'mp-btn edit';
+  editBtn.textContent = '自己填名称';
+  editBtn.addEventListener('click', function () {
+    var p = { lng: poi.lng, lat: poi.lat };
+    closePick();
+    openPlaceAt(p.lng, p.lat);
+  });
+  row2.appendChild(editBtn);
+  card.appendChild(row2);
+
+  positionPickCard(pickPoint.lng, pickPoint.lat);
+}
 
 // 地图上点一下 → 出一个加号 → 点加号填名称加入行程
 var mapPlusMarker = null;
