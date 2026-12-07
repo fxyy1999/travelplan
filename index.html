@@ -56,6 +56,10 @@
     border-radius: 6px; padding: 3px 6px; font-size: 12px; outline: none;
   }
   .h-spacer { flex: 1; }
+  #netState { font-size: 12px; white-space: nowrap; padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,.18); }
+  #netState.net-ok { color: #d1fae5; }
+  #netState.net-wait { color: #fef3c7; }
+  #netState.net-bad { color: #fee2e2; }
   #onlineWrap { display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
   .dot-online { width: 8px; height: 8px; border-radius: 50%; background: #fff; opacity: .85; }
   .h-btn {
@@ -530,6 +534,7 @@
   <input id="tripTitle" placeholder="旅行名称">
   <span class="h-item">出发日期 <input type="date" id="startDate"></span>
   <span class="h-spacer"></span>
+  <span id="netState" class="net-wait" title="正在连接同步服务器…">● 连线中</span>
   <span id="onlineWrap"><span class="dot-online"></span><span id="onlineCount">1 人在线</span></span>
   <span id="userBadge" style="font-size:12px;background:rgba(255,255,255,.18);border-radius:6px;padding:4px 8px;"></span>
   <button class="h-btn" id="logoutBtn">退出</button>
@@ -573,6 +578,12 @@
               <button id="roomGo" style="white-space:nowrap;">切换</button>
             </div>
             <div style="font-size:11px;color:#9ca3af;margin-top:6px;line-height:1.5;">数据按“房间号”存在本浏览器。换了房间号就是另一份数据；把它填回来即可找回。</div>
+          </div>
+          <div style="margin-top:14px;padding-top:12px;border-top:1px dashed #e5e7eb;">
+            <div style="font-size:12px;color:#6b7280;margin-bottom:6px;">同步服务器（改完点保存并重连）</div>
+            <input id="syncServerInput" placeholder="wss://...">
+            <button id="syncServerSave" style="margin-top:6px;">保存并重连</button>
+            <div style="font-size:11px;color:#9ca3af;margin-top:6px;line-height:1.5;">所有要一起编辑的人必须连同一个服务器、同一个房间号。</div>
           </div>
         </div>
       </div>
@@ -798,7 +809,7 @@
 
 <script type="module">
 import * as Y from 'https://esm.sh/yjs@13.6.8';
-import { WebrtcProvider } from 'https://esm.sh/y-webrtc@10.3.0';
+import { WebsocketProvider } from 'https://esm.sh/y-websocket@1.5.4?deps=yjs@13.6.8';
 import { IndexeddbPersistence } from 'https://esm.sh/y-indexeddb@9.0.9';
 
 // ==================== 协同文档 ====================
@@ -827,7 +838,17 @@ var yfavs = doc.getArray('favs');
 var ymemo = doc.getMap('memo');
 var yplans = doc.getArray('plans');
 
-var provider = new WebrtcProvider('trip-planner-' + room, doc);
+// 同步服务器地址（可在「地图设置」里改）。默认用 yjs 官方公共服务器，
+// 走 WebSocket 中转，不依赖 P2P，国内也能连。
+var SYNC_SERVERS = [
+  'wss://demos.yjs.dev/ws',
+  'wss://y-websocket-eu.fly.dev'
+];
+var syncServer = '';
+try { syncServer = localStorage.getItem('trip-sync-server') || ''; } catch (e) {}
+if (!syncServer) syncServer = SYNC_SERVERS[0];
+
+var provider = new WebsocketProvider(syncServer, 'trip-planner-' + room, doc, { connect: true });
 var idb = new IndexeddbPersistence('trip-planner-' + room, doc);
 
 var syncTip = document.getElementById('syncTip');
@@ -839,12 +860,27 @@ function tip(text, ms) {
 }
 
 provider.on('sync', function (e) {
-  if (e.synced) {
+  var synced = (typeof e === 'boolean') ? e : (e && e.synced);
+  if (synced) {
     seedIfEmpty();
     renderAll();
     tip('已同步 · 房间 ' + room, 2500);
   }
 });
+
+// 连接状态（右上角）
+function setNetState(state) {
+  var el = document.getElementById('netState');
+  if (!el) return;
+  if (state === 'ok') { el.className = 'net-ok'; el.textContent = '● 已连线'; el.title = '已连接到同步服务器'; }
+  else if (state === 'connecting') { el.className = 'net-wait'; el.textContent = '● 连线中'; el.title = '正在连接同步服务器…'; }
+  else { el.className = 'net-bad'; el.textContent = '● 未连线'; el.title = '连不上同步服务器，改动只存在本机'; }
+}
+provider.on('status', function (e) {
+  setNetState(e.status === 'connected' ? 'ok' : (e.status === 'connecting' ? 'connecting' : 'bad'));
+});
+provider.on('connection-error', function () { setNetState('bad'); });
+provider.on('connection-close', function () { setNetState('bad'); });
 idb.on('synced', function () {
   seedIfEmpty();
   renderAll();
@@ -1183,7 +1219,8 @@ function loadAMap() {
           return;
         }
         if (!canEdit()) return;
-        showMapPlus(e.lnglat.getLng(), e.lnglat.getLat());
+        // 直接按“地点”打开添加框（不用再点一次 ＋）
+        openPlaceAt(e.lnglat.getLng(), e.lnglat.getLat());
       });
       amapReady = true;
       renderMap();
@@ -1217,8 +1254,16 @@ document.getElementById('mapGear').addEventListener('click', function () {
   document.getElementById('amapSec').value = localStorage.getItem(AMAP_SEC_KEY) || '';
   document.getElementById('roomNow').textContent = room;
   document.getElementById('roomInput').value = '';
+  document.getElementById('syncServerInput').value = syncServer;
   var s = document.getElementById('mapSetup');
   s.style.display = s.style.display === 'block' ? 'none' : 'block';
+});
+document.getElementById('syncServerSave').addEventListener('click', function () {
+  var v = document.getElementById('syncServerInput').value.trim();
+  if (!v) { alert('填服务器地址'); return; }
+  if (!/^wss?:\/\//.test(v)) { alert('要以 wss:// 开头'); return; }
+  try { localStorage.setItem('trip-sync-server', v); } catch (e) {}
+  location.reload();
 });
 document.getElementById('roomGo').addEventListener('click', function () {
   var v = document.getElementById('roomInput').value.trim();
@@ -1257,6 +1302,14 @@ function openPlaceAt(lng, lat) {
   document.getElementById('pName').value = '';
   document.getElementById('pAddr').value = '';
   document.getElementById('pDur').value = 60;
+  document.getElementById('pPrice').value = '';
+  // 默认类型必须是「地点」
+  var pr = document.querySelector('input[name="pType"][value="place"]');
+  if (pr) pr.checked = true;
+  // 在点的位置放一个＋标记做视觉反馈
+  if (mapPlusMarker) { map.remove(mapPlusMarker); mapPlusMarker = null; }
+  mapPlusMarker = new AMap.Marker({ position: [lng, lat], content: '<div class="map-plus">＋</div>', anchor: 'center', zIndex: 300 });
+  mapPlusMarker.setMap(map);
   var gs = document.getElementById('pGeoStatus');
   gs.textContent = '✅ 已在地图上选点，填个名称就行';
   gs.style.display = 'block';
@@ -2947,6 +3000,9 @@ pNameInput.addEventListener('input', function () {
         item.className = 'sug-item';
         var addrText = (typeof poi.address === 'string' ? poi.address : '') || ((poi.pname || '') + (poi.cityname || '') + (poi.adname || ''));
         item.innerHTML = '<div class="s-name">' + poi.name + '</div><div class="s-addr">' + addrText + '</div>';
+        if (poi.location) {
+          item.appendChild(makeFavStar(poi.name, addrText, poi.location.getLat(), poi.location.getLng()));
+        }
         item.addEventListener('click', function () {
           pickedPlace = {
             name: poi.name,
@@ -3024,6 +3080,7 @@ function geocodeInto(id, query) {
 
 function afterPlaceAdded(stop, target) {
   document.getElementById('modalPlace').style.display = 'none';
+  if (mapPlusMarker) { map.remove(mapPlusMarker); mapPlusMarker = null; }
   if (stop.lat != null) {
     tip('已添加并定位 ' + stop.name);
     renderAll();
@@ -3156,6 +3213,35 @@ function isFaved(name) {
   return getFavs().some(function (f) { return f.name === name; });
 }
 
+// 搜索结果的 ☆ 收藏按钮（只收藏，不加入行程）
+function makeFavStar(name, address, lat, lng) {
+  var star = document.createElement('button');
+  star.className = 's-star' + (isFaved(name) ? ' on' : '');
+  star.textContent = isFaved(name) ? '★' : '☆';
+  star.title = '收藏这个地点（不加入行程）';
+  // 关键：阻止输入框失焦，否则下拉框会在点击生效前消失
+  star.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  star.addEventListener('touchstart', function (e) { e.preventDefault(); }, { passive: false });
+  star.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    addFav({ id: uid(), name: name, address: address || '', lat: lat, lng: lng });
+    star.textContent = '★';
+    star.classList.add('on');
+    renderRightFavs();
+    // 保持联想列表打开，方便继续收藏别的
+    var list = star.closest('.sug-list');
+    if (list) {
+      var inp = list.parentNode ? list.parentNode.querySelector('input') : null;
+      if (inp) inp.focus();
+      list.style.display = 'block';
+      // 有些浏览器点击后仍会触发一次失焦，稍后再稳一下
+      setTimeout(function () { if (list && list.children.length) list.style.display = 'block'; }, 280);
+    }
+    tip('已收藏：' + name);
+  });
+  return star;
+}
+
 function sucItem(poi, listEl, opts) {
   var addrText = (typeof poi.address === 'string' ? poi.address : '') ||
     ((poi.pname || '') + (poi.cityname || '') + (poi.adname || ''));
@@ -3170,23 +3256,8 @@ function sucItem(poi, listEl, opts) {
   item.appendChild(nm);
   item.appendChild(ad);
 
-  if (opts && opts.fav) {
-    var star = document.createElement('button');
-    star.className = 's-star' + (isFaved(poi.name) ? ' on' : '');
-    star.textContent = isFaved(poi.name) ? '★' : '☆';
-    star.title = '收藏这个地点';
-    star.addEventListener('click', function (ev) {
-      ev.stopPropagation();
-      addFav({
-        id: uid(), name: poi.name, address: addrText,
-        lat: poi.location.getLat(), lng: poi.location.getLng()
-      });
-      star.textContent = '★';
-      star.classList.add('on');
-      renderRightFavs();
-      tip('已收藏：' + poi.name);
-    });
-    item.appendChild(star);
+  if (opts && opts.fav && poi.location) {
+    item.appendChild(makeFavStar(poi.name, addrText, poi.location.getLat(), poi.location.getLng()));
   }
   return { el: item, addr: addrText };
 }
@@ -3239,8 +3310,11 @@ rsInput.addEventListener('input', function () {
     });
   }, 350);
 });
-rsInput.addEventListener('blur', function () {
-  setTimeout(function () { rsSug.style.display = 'none'; }, 200);
+// 点搜索框以外的地方才收起联想；点 ☆ 收藏时不收起
+document.addEventListener('mousedown', function (e) {
+  if (e.target.closest && e.target.closest('.search-row')) return;
+  if (e.target.closest && e.target.closest('#pSug')) return;
+  rsSug.style.display = 'none';
 });
 rsInput.addEventListener('keydown', function (e) {
   if (e.key !== 'Enter') return;
