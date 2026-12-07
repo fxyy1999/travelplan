@@ -1375,19 +1375,48 @@ function positionPickCard(lng, lat) {
   card.style.top = top + 'px';
 }
 
-// 把「广州南站(A22-A23检票口)」「广州南站地铁站B口」合并为「广州南站」
+// 把「广州南站(A22-A23检票口)」「广州南站地铁站B口」「汕尾站P2」合并为「广州南站」「汕尾站」
 function pickBaseName(name) {
   var s = String(name || '').trim();
   if (!s) return '这个位置';
   // 去掉括号里的说明
-  s = s.replace(/[（(][^）)]*[）)]\s*$/, '').trim();
+  s = s.replace(/[（(][^）)]*[）)]\s*$/g, '').trim();
   // 去掉尾部的「进站口/出站口/检票口/候车室/出入口」
   s = s.replace(/\s*[A-Za-z]?\d*(?:[-A-Za-z0-9]*)?\s*(?:出入口|出口|入口|进站口|出站口|检票口|候车室)\s*$/, '').trim();
   // 去掉「B口 / A1口」这种
   s = s.replace(/\s*[A-Za-z]{1,2}\d{0,3}\s*口\s*$/, '').trim();
+  // 去掉「P1 / P2 / 停车场 / 快速接客区 / 落客平台」这类附属设施
+  s = s.replace(/(?:[-—·]?\s*(?:P\d+|停车场|地下停车场|立体停车场|停车楼|快速接客区|网约车上客点|出租车上客点|落客平台|乘车点|接驳车)\s*)+$/gi, '').trim();
   // 去掉结尾的「地铁站 / 公交站 / 停车场」
-  s = s.replace(/\s*(地铁站|公交站|停车场)\s*$/, '').trim();
+  s = s.replace(/\s*(地铁站|公交站|停车场)\s*$/g, '').trim();
   return s || String(name).trim();
+}
+
+// POI 类型权重：数字越小越"重要"，用于合并同名地点时保留主地点
+function typeBaseWeight(t) {
+  t = String(t || '');
+  if (/(火车站|机场|客运站|港口|码头)/.test(t) && !/(进站口|出站口|检票口|候车室|停车场|出入口)/.test(t)) return 0;
+  if (/地铁站/.test(t) && !/(出入口|出口|入口)/.test(t)) return 1;
+  if (/(风景名胜|公园广场|购物中心|商场|大学|医院|博物馆|体育馆|展览馆|会展中心)/.test(t)) return 2;
+  if (/(餐饮|公司|住宅|停车场|出入口|ATM|银行|便利店|超市|生活服务|汽车服务)/.test(t)) return 4;
+  return 3;
+}
+
+// 排序权重：同一次点击里，重要的地点（车站/机场/景点）优先于近处的麦当劳、便利店
+function typeTravelWeight(t) {
+  t = String(t || '');
+  if (/(火车站|机场|客运站|港口|码头)/.test(t) && !/(进站口|出站口|检票口|候车室|停车场|出入口)/.test(t)) return 0.08;
+  if (/地铁站/.test(t) && !/(出入口|出口|入口)/.test(t)) return 0.22;
+  if (/(风景名胜|公园广场|购物中心|商场|大学|医院|博物馆|体育馆|展览馆|会展中心)/.test(t)) return 0.45;
+  if (/(餐饮|公司|住宅|停车场|出入口|ATM|银行|便利店|超市|生活服务|汽车服务)/.test(t)) return 1.6;
+  return 1;
+}
+
+// 综合排序：距离 × 类型权重；如果点击的地址里就包含这个地名（比如点汕尾站），再明显提前
+function pickScore(p) {
+  var s = (p.distance || 0) * typeTravelWeight(p.type);
+  if (pickAddress && p.name && pickAddress.indexOf(p.name) >= 0) s *= 0.35;
+  return s;
 }
 
 function pickAt(lng, lat) {
@@ -1409,7 +1438,7 @@ function pickAt(lng, lat) {
   card.innerHTML = '<div class="mp-loading">正在识别这个位置附近的地点…</div>';
   positionPickCard(lng, lat);
   if (!AMap.Geocoder) { card.innerHTML = '<div class="mp-loading">地图组件还没就绪，稍后再点一次</div>'; return; }
-  var geo = new AMap.Geocoder({ radius: 1000, extensions: 'all' });
+  var geo = new AMap.Geocoder({ radius: 1500, extensions: 'all' });
   geo.getAddress([lng, lat], function (status, result) {
     if (!pickPoint) return;
     if (status !== 'complete' || !result.regeocode) {
@@ -1430,7 +1459,7 @@ function pickAt(lng, lat) {
       };
     });
     pickPois.sort(function (a, b) { return (a.distance || 0) - (b.distance || 0); });
-    // 同一个车站/商场会有很多“B口/检票口/分店”的结果，合并成一条主地点
+    // 同一个车站/商场会有很多“B口/P2/检票口/分店”的结果，合并成一条主地点
     var groups = {}, order = [];
     pickPois.forEach(function (p) {
       var base = pickBaseName(p.name);
@@ -1440,16 +1469,46 @@ function pickAt(lng, lat) {
     pickPois = order.map(function (base) {
       var arr = groups[base];
       var best = arr[0];
+      var minD = Infinity;
       arr.forEach(function (p) {
-        if (String(p.name || '').length < String(best.name || '').length) best = p;
+        if (p.distance != null && p.distance < minD) minD = p.distance;
+        var bw = typeBaseWeight(p.type), bbw = typeBaseWeight(best.type);
+        if (bw < bbw) { best = p; return; }
+        if (bw === bbw) {
+          var pl = String(p.name || '').length, bl = String(best.name || '').length;
+          if (pl < bl) { best = p; return; }
+          if (pl === bl && (p.distance || 0) < (best.distance || 0)) best = p;
+        }
       });
       return {
         id: best.id, name: base,
         address: best.address || pickAddress,
-        distance: best.distance, type: best.type || '',
+        distance: isFinite(minD) ? minD : best.distance,
+        type: best.type || '',
         lat: best.lat, lng: best.lng
       };
-    }).slice(0, 6);
+    });
+    // 「汕尾站站前广场」「广州南站西广场」这类附属广场，若已有「汕尾站」，就去掉
+    pickPois = pickPois.filter(function (p) {
+      var suffixes = ['站前广场', '东广场', '西广场', '南广场', '北广场', '广场', '停车场', '地下停车场', '候车室', '售票处'];
+      return !pickPois.some(function (q) {
+        if (q === p) return false;
+        if (q.name === p.name) return false;
+        if (p.name.indexOf(q.name) !== 0) return false;
+        var rest = p.name.slice(q.name.length);
+        return suffixes.some(function (sfx) { return rest === sfx || rest === sfx + '停车场'; });
+      });
+    });
+    // 去掉售票处、寄存柜、候车室、停车场这类“站内设施”，候选项只留真正的地点
+    pickPois = pickPois.filter(function (p) {
+      if (pickPois.length <= 3) return true;
+      return !/(自助|寄存|售票|取票|候车|休息室|检票|派出所|服务台|卫生间|便利店|ATM|充电|母婴|饮水|无障碍|停车场|停车楼|出入口|网约车场|接客区)/.test(p.name);
+    });
+    // 重要地点（车站、机场、景点）排前面：距离 × 权重，而不是只按距离
+    pickPois.sort(function (a, b) {
+      return pickScore(a) - pickScore(b);
+    });
+    pickPois = pickPois.slice(0, 6);
     // 始终保留“就是这里”这个精确点选项，避免附近没有合适 POI 时无从下手
     pickPois.push({
       name: pickAddress ? '这里：' + pickAddress : '这里（地图点选的位置）',
@@ -1482,7 +1541,10 @@ function renderPickCard() {
   var tag = document.createElement('div');
   tag.className = 'mp-tag';
   var parts = [];
-  if (poi.type) parts.push(String(poi.type).split(';')[0]);
+  if (poi.type) {
+    var segs = String(poi.type).split(';').filter(Boolean);
+    if (segs.length) parts.push(segs[segs.length - 1]);
+  }
   if (poi.distance != null) parts.push('距点击点约 ' + Math.round(poi.distance) + ' 米');
   if (!parts.length && pickArea) parts.push(pickArea);
   tag.textContent = parts.join(' · ');
