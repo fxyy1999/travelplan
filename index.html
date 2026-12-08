@@ -1211,8 +1211,21 @@ function seedIfEmpty() {
 }
 
 // ==================== 当前旅行与权限 ====================
+// 当前选中哪趟旅行是「每个人自己的事」：存在本机，不去改房间里的公共值，
+// 否则一个人切旅行全房间跟着跳，很难一起用。
+function curTripKey() { return 'trip-cur-' + room; }
 function getCurrentTripId() {
-  return ymeta.get('currentTripId') || 'default';
+  var local = '';
+  try { local = localStorage.getItem(curTripKey()) || ''; } catch (e) {}
+  if (local) {
+    var all = getAllTrips();
+    if (all.some(function (t) { return t.id === local; })) return local;
+  }
+  return ymeta.get('currentTripId') || (getAllTrips()[0] || {}).id || 'default';
+}
+function setCurrentTripId(id) {
+  if (!id) return;
+  try { localStorage.setItem(curTripKey(), id); } catch (e) {}
 }
 
 // Yjs 里存的是 Y.Map，直接改属性不会同步，统一转成纯对象快照
@@ -1233,9 +1246,7 @@ function getCurrentTrip() {
     var visible = all.filter(canViewTrip);
     if (visible.length) {
       trip = visible[0];
-      if (ymeta.get('currentTripId') !== trip.id) {
-        ymeta.set('currentTripId', trip.id);
-      }
+      setCurrentTripId(trip.id);
     } else {
       return null;
     }
@@ -1244,6 +1255,7 @@ function getCurrentTrip() {
   if (!trip) {
     var vis2 = all.filter(canViewTrip);
     trip = vis2.length ? vis2[0] : null;
+    if (trip) setCurrentTripId(trip.id);
   }
   return trip;
 }
@@ -2553,8 +2565,8 @@ document.getElementById('ntOk').addEventListener('click', function () {
   };
   doc.transact(function () {
     ytrips.push([trip]);
-    ymeta.set('currentTripId', trip.id);
   });
+  setCurrentTripId(trip.id);
   document.getElementById('modalNewTrip').style.display = 'none';
   selDay = -1; // 先进总览排路线
   renderAll();
@@ -2563,7 +2575,7 @@ document.getElementById('ntOk').addEventListener('click', function () {
 
 // 切换旅行
 document.getElementById('tripSelect').addEventListener('change', function (e) {
-  doc.transact(function () { ymeta.set('currentTripId', e.target.value); });
+  setCurrentTripId(e.target.value);
   selDay = -1;
   renderAll();
 });
@@ -2575,11 +2587,12 @@ document.getElementById('delTripBtn').addEventListener('click', function () {
   if (trip.owner !== currentUser) { tip('只有创建者可以删除这个旅行', 2500); return; }
   if (ytrips.length <= 1) { tip('至少保留一个旅行', 2000); return; }
   if (!confirm('删除旅行「' + trip.name + '」？此操作不可恢复')) return;
-  var idx = getAllTrips().findIndex(function (t) { return t.id === trip.id; });
+  var idxs = [];
+  getAllTrips().forEach(function (t, i) { if (t.id === trip.id) idxs.push(i); });
   doc.transact(function () {
-    ytrips.delete(idx, 1);
+    for (var k = idxs.length - 1; k >= 0; k--) ytrips.delete(idxs[k], 1);
     var rest = getAllTrips();
-    if (rest.length) ymeta.set('currentTripId', rest[0].id);
+    if (rest.length) setCurrentTripId(rest[0].id);
   });
   selDay = 0;
   renderAll();
