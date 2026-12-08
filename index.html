@@ -972,6 +972,7 @@ provider.on('sync', function (e) {
   var synced = (typeof e === 'boolean') ? e : (e && e.synced);
   if (synced) {
     seedIfEmpty();
+    dedupeTrips();
     renderAll();
     tip('已同步 · 房间 ' + room, 2500);
   }
@@ -992,6 +993,7 @@ provider.on('connection-error', function () { setNetState('bad'); });
 provider.on('connection-close', function () { setNetState('bad'); });
 idb.on('synced', function () {
   seedIfEmpty();
+  dedupeTrips();
   renderAll();
 });
 
@@ -1100,7 +1102,9 @@ function getAllTrips() {
 function getCurrentTrip() {
   var id = getCurrentTripId();
   var all = getAllTrips();
-  var trip = all.find(function (t) { return t.id === id; });
+  // 同 id 可能有多份（离线各自初始化过）→ 内存里先合并，显示不丢东西
+  var matches = all.filter(function (t) { return t.id === id; });
+  var trip = matches.length ? mergeTripCopies(matches.slice()) : null;
   // 无权限查看当前旅行时，自动切到第一个有权限的旅行
   if (trip && !canViewTrip(trip)) {
     var visible = all.filter(canViewTrip);
@@ -1142,16 +1146,97 @@ function canViewTrip(trip) {
 
 function updateCurrentTrip(trip) {
   var plain = (trip && typeof trip.toJSON === 'function') ? trip.toJSON() : trip;
-  var idx = ytrips.toArray().findIndex(function (t) {
-    var o = (t && typeof t.toJSON === 'function') ? t.toJSON() : t;
-    return o.id === plain.id;
+  var all = ytrips.toArray().map(function (t) {
+    return (t && typeof t.toJSON === 'function') ? t.toJSON() : t;
   });
-  if (idx >= 0) {
-    doc.transact(function () {
-      ytrips.delete(idx, 1);
-      ytrips.insert(idx, [plain]);
+  // 同一个 id 可能有多份（两个客户端在没联网时各自初始化过）→ 全部删掉，只留这一份
+  var indices = [];
+  all.forEach(function (o, i) { if (o.id === plain.id) indices.push(i); });
+  doc.transact(function () {
+    for (var k = indices.length - 1; k >= 0; k--) ytrips.delete(indices[k], 1);
+    var at = indices.length ? indices[0] : ytrips.length;
+    if (at > ytrips.length) at = ytrips.length;
+    ytrips.insert(at, [plain]);
+  });
+}
+
+// 判断两趟旅行“内容量”，用来挑出最完整的那一份
+function tripRichness(t) {
+  var n = 0;
+  (t.days || []).forEach(function (d) { n += (d.stops || []).length; });
+  return n * 10 + (t.pool || []).length * 5 + (t.extras || []).length * 5 + (t.favs || []).length;
+}
+
+// 把同一个 id 的多份旅行合成一份：点位/收藏/费用/方案取并集，行程取更完整的那份
+// （两个人各自在离线状态下都初始化过房间时，会出现同 id 的重复旅行）
+function mergeTripCopies(arr) {
+  arr.sort(function (a, b) { return tripRichness(b) - tripRichness(a); });
+  var base = arr[0];
+
+  function union(listA, listB, keyFn) {
+    var out = (listA || []).slice();
+    var seen = {};
+    out.forEach(function (x) { seen[keyFn(x)] = true; });
+    (listB || []).forEach(function (x) {
+      var k = keyFn(x);
+      if (seen[k]) return;
+      seen[k] = true;
+      out.push(x);
     });
+    return out;
   }
+
+  var baseStops = 0;
+  (base.days || []).forEach(function (d) { baseStops += (d.stops || []).length; });
+
+  for (var i = 1; i < arr.length; i++) {
+    var o = arr[i];
+    var oStops = 0;
+    (o.days || []).forEach(function (d) { oStops += (d.stops || []).length; });
+    // 行程：谁的点多就用谁的
+    if (oStops > baseStops) { base.days = o.days; baseStops = oStops; }
+    base.pool = union(base.pool, o.pool, function (s) { return s.id || (s.name + '@' + s.lat + ',' + s.lng); });
+    base.favs = union(base.favs, o.favs, function (s) { return s.id || s.name; });
+    base.plans = union(base.plans, o.plans, function (p) { return p.id || p.name; });
+    // 手记费用：同 id / 同项目同金额视为同一笔
+    base.extras = union(base.extras, o.extras, function (x) { return x.id || (x.name + '|' + x.amount); });
+    if (!base.memo && o.memo) base.memo = o.memo;
+    if ((!base.splitMembers || !base.splitMembers.length) && o.splitMembers && o.splitMembers.length) {
+      base.splitMembers = o.splitMembers;
+    }
+  }
+  return base;
+}
+
+// 清理同 id 的重复旅行（合并内容，不丢数据）
+function dedupeTrips() {
+  var list = getAllTrips();
+  var groups = {}, order = [];
+  list.forEach(function (t) {
+    if (!t.id) t.id = uid();
+    if (!groups[t.id]) { groups[t.id] = []; order.push(t.id); }
+    groups[t.id].push(t);
+  });
+  var dupIds = order.filter(function (id) { return groups[id].length > 1; });
+  if (!dupIds.length) return;
+  var merged = {};
+  dupIds.forEach(function (id) { merged[id] = mergeTripCopies(groups[id]); });
+  var seen = {};
+  var out = [];
+  list.forEach(function (t) {
+    if (merged[t.id]) {
+      if (seen[t.id]) return;
+      seen[t.id] = true;
+      out.push(merged[t.id]);
+    } else {
+      out.push(t);
+    }
+  });
+  doc.transact(function () {
+    ytrips.delete(0, ytrips.length);
+    ytrips.insert(0, out);
+  });
+  renderAll();
 }
 
 function canEdit() {
@@ -2313,10 +2398,24 @@ function renderAll() {
   renderMap();
 }
 
+// 显示用：同 id 合并成一条，不写回数据
+function uniqueTripList(list) {
+  var groups = {}, order = [];
+  list.forEach(function (t) {
+    if (!t.id) t.id = uid();
+    if (!groups[t.id]) { groups[t.id] = []; order.push(t.id); }
+    groups[t.id].push(t);
+  });
+  return order.map(function (id) {
+    var arr = groups[id];
+    return arr.length > 1 ? mergeTripCopies(arr.slice()) : arr[0];
+  });
+}
+
 // 旅行切换下拉（只显示有权限查看的）
 function renderTripSelect() {
   var sel = document.getElementById('tripSelect');
-  var trips = getAllTrips().filter(canViewTrip);
+  var trips = uniqueTripList(getAllTrips()).filter(canViewTrip);
   sel.innerHTML = '';
   trips.forEach(function (t) {
     var o = document.createElement('option');
