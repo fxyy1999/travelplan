@@ -2634,7 +2634,23 @@ function makePoolCard(stop, idx) {
   card.appendChild(info);
   card.appendChild(sel);
   card.appendChild(del);
+
+  // 点卡片（编号/名称/地址）→ 地图以这个点为中心，但不改变当前比例尺
+  card.addEventListener('click', function (e) {
+    if (e.target.closest('select') || e.target.closest('button')) return;
+    focusStopOnMap(stop);
+  });
+  num.style.cursor = 'pointer';
+  info.style.cursor = 'pointer';
+
   return card;
+}
+
+// 把地图移到某个点，保持当前缩放级别不变
+function focusStopOnMap(stop) {
+  if (!map || !amapReady || !stop) return;
+  if (stop.lat == null || stop.lng == null) return;
+  map.setCenter([stop.lng, stop.lat]);
 }
 
 function renderOverview() {
