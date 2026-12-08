@@ -1412,11 +1412,45 @@ function typeTravelWeight(t) {
   return 1;
 }
 
-// 综合排序：距离 × 类型权重；如果点击的地址里就包含这个地名（比如点汕尾站），再明显提前
+// 分级排序：先把「火车站/机场/地铁站/景点」这类地图上本来就有标注的常见地点排前面，
+// 再按距离；杂项（苗圃、工厂、小店）只有附近没有常见地点时才会冒出来
+// 小地方/杂项：苗圃、汽修、工厂、厂房、村委会之类，不该抢车站的位置
+function pickIsJunk(p) {
+  var t = String(p.type || '');
+  var n = String(p.name || '');
+  return /(餐饮|公司|住宅|停车场|出入口|ATM|银行|便利店|超市|生活服务|汽车服务|农林牧渔|工厂|工业园|基地|仓库|物流|修理|汽修|花木|苗圃|村庄|乡镇|服装|鞋帽|皮具|家居建材|专卖|专营|化妆品|珠宝|钟表|眼镜|药房|药店|诊所|口腔|培训|中介|地产|营业厅|数码|手机)/.test(t) ||
+    /(花木|苗圃|汽修|修理|厂|仓库|钢材|建材|废品|回收|养殖|种植|基地|专卖店|专营店)/.test(n);
+}
+
+// 从反编码地址里提取“这是什么地方”，例如 “…天河路212-218号天环Parc Central” → 天环Parc Central
+function extractMainNameFromAddress(addr, pois) {
+  var a = String(addr || '');
+  if (!a) return '';
+  var m = a.match(/.*[0-9０-９]+号\s*([^号，,。；;\s][^号，,。；;]{1,25})\s*$/);
+  if (!m) return '';
+  var name = m[1].trim();
+  if (!name || /^(号|栋|楼|层|室|单元|铺)$/.test(name)) return '';
+  return name;
+}
+
+function pickTier(p) {
+  var t = String(p.type || '');
+  var d = p.distance || 0;
+  if (t === '点击位置') return 0.4; // 从点击地址里解析出来的主地点（如“天环Parc Central”）
+  if (/(火车站|高铁站|机场|客运站|港口|码头)/.test(t) && !/(进站口|出站口|检票口|候车室|停车场|出入口|取票|售票)/.test(t) && d <= 1200) return 0;
+  // 就在指点位置上的正经地点，优先显示它自己（连锁店/分店除外）
+  if (d <= 60 && !pickIsJunk(p) && !/[（(][^）)]*店[）)]\s*$/.test(String(p.name || ''))) return 0.5;
+  if (/地铁站/.test(t) && !/(出入口|出口|入口)/.test(t) && d <= 800) return 1;
+  if (/(风景名胜|公园广场|购物中心|商场|大学|医院|博物馆|体育馆|展览馆|会展中心|旅游景点)/.test(t) && d <= 600) return 2;
+  if (pickIsJunk(p)) return 4;
+  return 3;
+}
+
 function pickScore(p) {
-  var s = (p.distance || 0) * typeTravelWeight(p.type);
-  if (pickAddress && p.name && pickAddress.indexOf(p.name) >= 0) s *= 0.35;
-  return s;
+  var d = p.distance || 0;
+  // 点击位置的地址里包含这个地名时，只给距离打个折（不因此把花木场之类的小地方提到车站前面）
+  var effD = (pickAddress && p.name && pickAddress.indexOf(p.name) >= 0) ? d * 0.3 : d;
+  return pickTier(p) * 100000 + effD;
 }
 
 function pickAt(lng, lat) {
@@ -1450,6 +1484,8 @@ function pickAt(lng, lat) {
     pickAddress = rc.formattedAddress || '';
     var ac = rc.addressComponent || {};
     pickArea = (ac.province || '') + (ac.city || '') + (ac.district || '');
+    // 高德反编码的地址里常常直接给出“这是什么地方”，比如「…天河路212号天环Parc Central」
+    var mainName = extractMainNameFromAddress(pickAddress, rc.pois || []);
     pickPois = (rc.pois || []).map(function (p) {
       return {
         id: p.id, name: p.name, address: p.address || '',
@@ -1509,6 +1545,18 @@ function pickAt(lng, lat) {
       return pickScore(a) - pickScore(b);
     });
     pickPois = pickPois.slice(0, 6);
+    // 如果地址里直接说明了“这是什么地方”（比如天环Parc Central），放到第一项
+    if (mainName) {
+      var dup = pickPois.some(function (p) {
+        return p.name === mainName || pickBaseName(p.name) === mainName;
+      });
+      if (!dup) {
+        pickPois.unshift({
+          id: 'addr-main', name: mainName, address: pickAddress,
+          distance: 0, type: '点击位置', lat: lat, lng: lng
+        });
+      }
+    }
     // 始终保留“就是这里”这个精确点选项，避免附近没有合适 POI 时无从下手
     pickPois.push({
       name: pickAddress ? '这里：' + pickAddress : '这里（地图点选的位置）',
