@@ -922,20 +922,18 @@
 import { Y, WebsocketProvider, IndexeddbPersistence } from './ytrip-bundle.js?v=1';
 
 // ==================== 协同文档 ====================
-// 房间号决定数据存在哪。地址栏没带 #room= 时，必须先往上一次用过的房间，
-// 否则每次重开都会随机生成新房间 → 看起来像“数据没保存”。
+// 固定房间：所有数据都在这个房间里。地址栏不带 #room= 时永远进这里，
+// 免得朋友直接打开网址落到空房间、以为数据没了。
+var DEFAULT_ROOM = '4tm7taxh';
 function getRoom() {
   var m = location.hash.match(/room=([A-Za-z0-9]+)/);
   if (m) {
     try { localStorage.setItem('trip-room', m[1]); } catch (e) {}
     return m[1];
   }
-  var saved = '';
-  try { saved = localStorage.getItem('trip-room') || ''; } catch (e) {}
-  if (!saved) saved = 'main'; // 固定默认房间，绝不随机，避免每次开都像丢数据
-  location.hash = 'room=' + saved;
-  try { localStorage.setItem('trip-room', saved); } catch (e) {}
-  return saved;
+  location.hash = 'room=' + DEFAULT_ROOM;
+  try { localStorage.setItem('trip-room', DEFAULT_ROOM); } catch (e) {}
+  return DEFAULT_ROOM;
 }
 var room = getRoom();
 
@@ -963,6 +961,22 @@ var idb = new IndexeddbPersistence('trip-planner-v2-' + room, doc);
 // 页面刚打开时，等协作服务器先同步一次，避免本机抢先建空旅行
 var bootAt = Date.now();
 var netSynced = false;
+var idbSynced = false;
+var bootDecided = false;
+
+// 本地库和服务器都加载完之后，才决定：用现成数据 / 本机备份 / 旧版本地库 / 新建
+function bootLocalData() {
+  if (bootDecided) return;
+  bootDecided = true;
+  if (ytrips.length > 0) { renderAll(); return; }
+  if (restoreIfEmpty()) { renderAll(); tip('已从本机备份恢复数据 · 房间 ' + room, 2800); return; }
+  migrateOldLocalRoom();
+  // 给旧库迁移一点时间，最后实在没数据才新建
+  setTimeout(function () {
+    if (ytrips.length === 0) { seedIfEmpty(); renderAll(); }
+    tip('已同步 · 房间 ' + room, 2200);
+  }, 4500);
+}
 
 var syncTip = document.getElementById('syncTip');
 function tip(text, ms) {
@@ -974,13 +988,12 @@ function tip(text, ms) {
 
 provider.on('sync', function (e) {
   var synced = (typeof e === 'boolean') ? e : (e && e.synced);
-  if (synced) {
-    var restored = false;
-    if (ytrips.length === 0) restored = restoreIfEmpty();
-    seedIfEmpty();
-    renderAll();
-    tip(restored ? '本机备份已恢复 · 房间 ' + room : '已同步 · 房间 ' + room, 2500);
-  }
+  if (!synced) return;
+  netSynced = true;
+  if (!idbSynced) { renderAll(); return; } // 等本地库也加载完再决定
+  if (ytrips.length > 0) { renderAll(); return; }
+  // 服务器已经明确说：这个房间是空的 → 才允许用本机备份/旧库/新建
+  bootLocalData();
 });
 
 // 连接状态（右上角）
@@ -997,13 +1010,13 @@ provider.on('status', function (e) {
 provider.on('connection-error', function () { setNetState('bad'); });
 provider.on('connection-close', function () { setNetState('bad'); });
 idb.on('synced', function () {
+  idbSynced = true;
   if (ytrips.length > 0) { renderAll(); return; }
-  if (restoreIfEmpty()) { renderAll(); tip('已从本机备份恢复数据', 2600); return; }
-  migrateOldLocalRoom();
-  // 本机没有数据：先等协作服务器同步一次，别急着建空旅行（否则会和别人的数据撞成重复）
+  if (netSynced) { bootLocalData(); return; }
+  // 本地没有数据：先等协作服务器回一次，别急着建空旅行（否则会和朋友的数据撞成重复）
   setTimeout(function () {
-    if (ytrips.length === 0) { seedIfEmpty(); renderAll(); }
-  }, 7000);
+    if (!bootDecided) bootLocalData();
+  }, 4000);
 });
 
 provider.awareness.on('change', function () {
@@ -1058,7 +1071,7 @@ function bestLocalBackup() {
   var best = null, bestScore = 0;
   function consider(s) {
     if (!s || !s.trips || !s.trips.length) return;
-    if (s.room && s.room !== room) return;
+    if (s.room !== room) return; // 只认这个房间自己的备份
     var v = snapshotScore(s);
     if (v > bestScore) { best = s; bestScore = v; }
   }
@@ -4510,6 +4523,8 @@ function startApp() {
   loadAMap();
   renderAll();
   tip('正在连接协作房间…', 4000);
+  // 兜底：服务器一直连不上、本地库又没触发时，9 秒后也把数据显示出来
+  setTimeout(function () { if (!bootDecided) bootLocalData(); }, 9000);
 }
 
 function tryLogin() {
