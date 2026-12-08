@@ -960,6 +960,10 @@ if (!syncServer) syncServer = SYNC_SERVERS[0];
 var provider = new WebsocketProvider(syncServer, 'trip-planner-' + room, doc, { connect: true });
 var idb = new IndexeddbPersistence('trip-planner-' + room, doc);
 
+// 页面刚打开时，等协作服务器先同步一次，避免本机抢先建空旅行
+var bootAt = Date.now();
+var netSynced = false;
+
 var syncTip = document.getElementById('syncTip');
 function tip(text, ms) {
   syncTip.textContent = text;
@@ -992,9 +996,11 @@ provider.on('status', function (e) {
 provider.on('connection-error', function () { setNetState('bad'); });
 provider.on('connection-close', function () { setNetState('bad'); });
 idb.on('synced', function () {
-  seedIfEmpty();
-  dedupeTrips();
-  renderAll();
+  if (ytrips.length > 0) { renderAll(); return; }
+  // 本机没有数据：先等协作服务器同步一次，别急着建空旅行（否则会和别人的数据撞成重复）
+  setTimeout(function () {
+    if (ytrips.length === 0) { seedIfEmpty(); renderAll(); }
+  }, 6000);
 });
 
 provider.awareness.on('change', function () {
@@ -1007,6 +1013,42 @@ provider.awareness.on('change', function () {
 
 // ==================== 数据 ====================
 function uid() { return Date.now() + '-' + Math.random().toString(36).slice(2, 8); }
+
+// 自动本地备份：内容比上次更完整时才写，保留最近 3 份
+// 万一多人协作把人数据冲掉了，可以从「导出」旁边的菜单里恢复
+function tripSnapshot() {
+  var trips = getAllTrips();
+  var meta = {};
+  ymeta.forEach(function (v, k) { meta[k] = v; });
+  return { at: Date.now(), room: room, trips: trips, meta: meta };
+}
+function snapshotScore(s) {
+  var n = 0;
+  (s.trips || []).forEach(function (t) {
+    (t.days || []).forEach(function (d) { n += (d.stops || []).length; });
+    n += (t.pool || []).length + (t.extras || []).length + (t.favs || []).length;
+  });
+  return n;
+}
+function saveAutoBackup() {
+  try {
+    if (!currentUser) return;
+    var key = 'trip-backup-auto-' + room;
+    var list = [];
+    try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) { list = []; }
+    var snap = tripSnapshot();
+    var score = snapshotScore(snap);
+    if (!score) return;
+    var best = 0;
+    list.forEach(function (s) { var v = snapshotScore(s); if (v > best) best = v; });
+    if (score < best) return; // 只在内容变多或持平的时候存，避免把好的备份冲掉
+    var last = list[list.length - 1];
+    if (last && snapshotScore(last) === score && JSON.stringify(last.trips) === JSON.stringify(snap.trips)) return;
+    list.push(snap);
+    while (list.length > 3) list.shift();
+    localStorage.setItem(key, JSON.stringify(list));
+  } catch (e) {}
+}
 
 function seedIfEmpty() {
   // 老房间迁移：已有旧的 days 数据但还没有 trips，则把旧数据包成一个旅行
@@ -1146,16 +1188,17 @@ function canViewTrip(trip) {
 
 function updateCurrentTrip(trip) {
   var plain = (trip && typeof trip.toJSON === 'function') ? trip.toJSON() : trip;
-  var all = ytrips.toArray().map(function (t) {
-    return (t && typeof t.toJSON === 'function') ? t.toJSON() : t;
-  });
-  // 同一个 id 可能有多份（两个客户端在没联网时各自初始化过）→ 全部删掉，只留这一份
-  var indices = [];
-  all.forEach(function (o, i) { if (o.id === plain.id) indices.push(i); });
   doc.transact(function () {
-    for (var k = indices.length - 1; k >= 0; k--) ytrips.delete(indices[k], 1);
-    var at = indices.length ? indices[0] : ytrips.length;
-    if (at > ytrips.length) at = ytrips.length;
+    var all = ytrips.toArray().map(function (t) {
+      return (t && typeof t.toJSON === 'function') ? t.toJSON() : t;
+    });
+    var idxs = [];
+    all.forEach(function (o, i) { if (o.id === plain.id) idxs.push(i); });
+    if (!idxs.length) { ytrips.push([plain]); return; }
+    // 先删掉多余的同 id 副本（从后往前，避免下标错位），再把合并后的内容放回去
+    for (var k = idxs.length - 1; k >= 1; k--) ytrips.delete(idxs[k], 1);
+    var at = idxs[0];
+    ytrips.delete(at, 1);
     ytrips.insert(at, [plain]);
   });
 }
@@ -1208,35 +1251,12 @@ function mergeTripCopies(arr) {
   return base;
 }
 
-// 清理同 id 的重复旅行（合并内容，不丢数据）
+// 清理同 id 的重复旅行：只在显示时合并，绝不整表删掉重写（会把别人的数据一起删掉）
 function dedupeTrips() {
-  var list = getAllTrips();
-  var groups = {}, order = [];
-  list.forEach(function (t) {
-    if (!t.id) t.id = uid();
-    if (!groups[t.id]) { groups[t.id] = []; order.push(t.id); }
-    groups[t.id].push(t);
-  });
-  var dupIds = order.filter(function (id) { return groups[id].length > 1; });
-  if (!dupIds.length) return;
-  var merged = {};
-  dupIds.forEach(function (id) { merged[id] = mergeTripCopies(groups[id]); });
-  var seen = {};
-  var out = [];
-  list.forEach(function (t) {
-    if (merged[t.id]) {
-      if (seen[t.id]) return;
-      seen[t.id] = true;
-      out.push(merged[t.id]);
-    } else {
-      out.push(t);
-    }
-  });
-  doc.transact(function () {
-    ytrips.delete(0, ytrips.length);
-    ytrips.insert(0, out);
-  });
-  renderAll();
+  // 老版本这里会 ytrips.delete(0, ytrips.length) 再插回，多人同时在线时会把数据删空。
+  // 现在重复项在 getAllTrips / getCurrentTrip / renderTripSelect 里合并显示，
+  // 等用户真正编辑时才顺带清掉多余的副本。
+  return;
 }
 
 function canEdit() {
@@ -2384,6 +2404,7 @@ var dayStrip = document.getElementById('dayStrip');
 var contentArea = document.getElementById('contentArea');
 
 function renderAll() {
+  saveAutoBackup();
   renderTripSelect();
   document.getElementById('tripTitle').value = getMeta('title', '');
   document.getElementById('startDate').value = getMeta('startDate', '');
@@ -4333,20 +4354,39 @@ document.getElementById('startDate').addEventListener('change', function (e) {
   renderAll();
 });
 document.getElementById('exportBtn').addEventListener('click', function () {
-  var data = {
-    title: getMeta('title', ''),
-    startDate: getMeta('startDate', ''),
-    days: getDays(),
-    pool: getPool(),
-    favorites: getFavs(),
-    plans: getPlans(),
-    memo: getMemo()
-  };
+  var data = tripSnapshot();
   var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   var a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = (getMeta('title', '旅行') || '旅行') + '.json';
+  a.download = '旅行数据备份-' + fmtDate(new Date()) + '.json';
   a.click();
+  tip('已导出完整备份（含所有旅行和手记费用）', 2600);
+});
+
+// 从本机自动备份里恢复（数据被冲掉时用）
+document.getElementById('exportBtn').addEventListener('contextmenu', function (e) {
+  e.preventDefault();
+  var key = 'trip-backup-auto-' + room;
+  var list = [];
+  try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (err) { list = []; }
+  if (!list.length) { alert('本机还没有自动备份'); return; }
+  var lines = list.map(function (s, i) {
+    var c = 0;
+    (s.trips || []).forEach(function (t) { c += (t.pool || []).length + (t.extras || []).length; });
+    return (i + 1) + '. ' + new Date(s.at).toLocaleString() + ' · ' + (s.trips || []).length + ' 趟旅行 · ' + c + ' 个点位/费用';
+  });
+  var pick = prompt('本机自动备份（输入编号恢复，最新的在最下面）：\n' + lines.join('\n'), String(list.length));
+  var idx = parseInt(pick, 10) - 1;
+  if (!(idx >= 0 && idx < list.length)) return;
+  if (!confirm('用这份备份覆盖当前数据？')) return;
+  var s = list[idx];
+  doc.transact(function () {
+    ytrips.delete(0, ytrips.length);
+    ytrips.insert(0, s.trips);
+    Object.keys(s.meta || {}).forEach(function (k) { ymeta.set(k, s.meta[k]); });
+  });
+  renderAll();
+  tip('已从本机备份恢复', 2500);
 });
 
 // ==================== 协同渲染联动 ====================
