@@ -617,6 +617,8 @@
   <span id="userBadge" style="font-size:12px;background:rgba(255,255,255,.18);border-radius:6px;padding:4px 8px;"></span>
   <button class="h-btn" id="logoutBtn">退出</button>
   <button class="h-btn" id="exportBtn">导出</button>
+  <button class="h-btn" id="importBtn">导入</button>
+  <input type="file" id="importFile" accept=".json,application/json" style="display:none">
 </header>
 
 <main>
@@ -917,9 +919,7 @@
 </div>
 
 <script type="module">
-import * as Y from 'https://esm.sh/yjs@13.6.8';
-import { WebsocketProvider } from 'https://esm.sh/y-websocket@1.5.4?deps=yjs@13.6.8';
-import { IndexeddbPersistence } from 'https://esm.sh/y-indexeddb@9.0.9';
+import { Y, WebsocketProvider, IndexeddbPersistence } from './ytrip-bundle.js?v=1';
 
 // ==================== 协同文档 ====================
 // 房间号决定数据存在哪。地址栏没带 #room= 时，必须先往上一次用过的房间，
@@ -957,8 +957,8 @@ var syncServer = '';
 try { syncServer = localStorage.getItem('trip-sync-server') || ''; } catch (e) {}
 if (!syncServer) syncServer = SYNC_SERVERS[0];
 
-var provider = new WebsocketProvider(syncServer, 'trip-planner-' + room, doc, { connect: true });
-var idb = new IndexeddbPersistence('trip-planner-' + room, doc);
+var provider = new WebsocketProvider(syncServer, 'trip-planner-v2-' + room, doc, { connect: true });
+var idb = new IndexeddbPersistence('trip-planner-v2-' + room, doc);
 
 // 页面刚打开时，等协作服务器先同步一次，避免本机抢先建空旅行
 var bootAt = Date.now();
@@ -975,10 +975,11 @@ function tip(text, ms) {
 provider.on('sync', function (e) {
   var synced = (typeof e === 'boolean') ? e : (e && e.synced);
   if (synced) {
+    var restored = false;
+    if (ytrips.length === 0) restored = restoreIfEmpty();
     seedIfEmpty();
-    dedupeTrips();
     renderAll();
-    tip('已同步 · 房间 ' + room, 2500);
+    tip(restored ? '本机备份已恢复 · 房间 ' + room : '已同步 · 房间 ' + room, 2500);
   }
 });
 
@@ -997,10 +998,12 @@ provider.on('connection-error', function () { setNetState('bad'); });
 provider.on('connection-close', function () { setNetState('bad'); });
 idb.on('synced', function () {
   if (ytrips.length > 0) { renderAll(); return; }
+  if (restoreIfEmpty()) { renderAll(); tip('已从本机备份恢复数据', 2600); return; }
+  migrateOldLocalRoom();
   // 本机没有数据：先等协作服务器同步一次，别急着建空旅行（否则会和别人的数据撞成重复）
   setTimeout(function () {
     if (ytrips.length === 0) { seedIfEmpty(); renderAll(); }
-  }, 6000);
+  }, 7000);
 });
 
 provider.awareness.on('change', function () {
@@ -1033,7 +1036,7 @@ function snapshotScore(s) {
 function saveAutoBackup() {
   try {
     if (!currentUser) return;
-    var key = 'trip-backup-auto-' + room;
+    var key = 'trip-backup-auto';
     var list = [];
     try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) { list = []; }
     var snap = tripSnapshot();
@@ -1048,6 +1051,71 @@ function saveAutoBackup() {
     while (list.length > 3) list.shift();
     localStorage.setItem(key, JSON.stringify(list));
   } catch (e) {}
+}
+
+// 找本机最好的一份备份（同房间优先）
+function bestLocalBackup() {
+  var best = null, bestScore = 0;
+  function consider(s) {
+    if (!s || !s.trips || !s.trips.length) return;
+    if (s.room && s.room !== room) return;
+    var v = snapshotScore(s);
+    if (v > bestScore) { best = s; bestScore = v; }
+  }
+  try {
+    var auto = JSON.parse(localStorage.getItem('trip-backup-auto') || '[]');
+    (auto || []).forEach(consider);
+  } catch (e) {}
+  try {
+    for (var i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      if (!k || k.indexOf('trip-backup-k') !== 0) continue;
+      try { consider(JSON.parse(localStorage.getItem(k) || 'null')); } catch (e2) {}
+    }
+  } catch (e3) {}
+  return best;
+}
+
+// 房间空了但本机有备份 → 自动恢复一次，避免协作把数据写坏后一片空白
+function restoreIfEmpty() {
+  if (ytrips.length > 0) return false;
+  var best = bestLocalBackup();
+  if (!best) return false;
+  doc.transact(function () {
+    ytrips.insert(0, best.trips);
+    Object.keys(best.meta || {}).forEach(function (k) { ymeta.set(k, best.meta[k]); });
+    ymeta.set('seeded', true);
+  });
+  return true;
+}
+
+// 旧版本用的是 trip-planner-<room> 这个本地库；新版换了名字。
+// 新版打开发现是空的，就把旧库里的数据搬过来（用户浏览器里通常正是完整的旧数据）。
+function migrateOldLocalRoom() {
+  if (ytrips.length > 0) return;
+  var oldName = 'trip-planner-' + room;
+  var tmp = new Y.Doc();
+  var oldIdb = null;
+  var done = false;
+  try { oldIdb = new IndexeddbPersistence(oldName, tmp); } catch (e) { return; }
+  var timer = setTimeout(finish, 3500);
+  oldIdb.on('synced', finish);
+  function finish() {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    try {
+      var arr = tmp.getArray('trips').toArray();
+      if (arr.length) {
+        var state = Y.encodeStateAsUpdate(tmp);
+        Y.applyUpdate(doc, state);
+        doc.transact(function () { ymeta.set('seeded', true); });
+        renderAll();
+        tip('已从旧版本本地数据迁移', 2800);
+      }
+    } catch (e) {}
+    try { oldIdb.destroy(); } catch (e) {}
+  }
 }
 
 function seedIfEmpty() {
@@ -1251,13 +1319,9 @@ function mergeTripCopies(arr) {
   return base;
 }
 
-// 清理同 id 的重复旅行：只在显示时合并，绝不整表删掉重写（会把别人的数据一起删掉）
-function dedupeTrips() {
-  // 老版本这里会 ytrips.delete(0, ytrips.length) 再插回，多人同时在线时会把数据删空。
-  // 现在重复项在 getAllTrips / getCurrentTrip / renderTripSelect 里合并显示，
-  // 等用户真正编辑时才顺带清掉多余的副本。
-  return;
-}
+// 清理同 id 的重复旅行：只在显示时合并（见 mergeTripCopies / uniqueTripList），
+// 绝不整表删掉重写——那样多人同时在线时会把别人的数据一起删掉。
+function dedupeTrips() { return; }
 
 function canEdit() {
   if (currentUser === 'fxyy') return true; // 主账号全权
@@ -4363,10 +4427,55 @@ document.getElementById('exportBtn').addEventListener('click', function () {
   tip('已导出完整备份（含所有旅行和手记费用）', 2600);
 });
 
+// 导入备份文件（换房间 / 换电脑时用）
+document.getElementById('importBtn').addEventListener('click', function () {
+  document.getElementById('importFile').click();
+});
+document.getElementById('importFile').addEventListener('change', function (e) {
+  var f = e.target.files && e.target.files[0];
+  if (!f) return;
+  var reader = new FileReader();
+  reader.onload = function () {
+    try {
+      var obj = JSON.parse(reader.result);
+      var trips = null;
+      if (Array.isArray(obj.trips)) {
+        trips = obj.trips;
+      } else if (Array.isArray(obj.days)) {
+        // 兼容旧版导出的单趟格式
+        trips = [{
+          id: 'default', name: obj.title || '导入的旅行', owner: currentUser || 'fxyy',
+          collaborators: ['fxyy', 'lsxc', 'cj'], startDate: obj.startDate || fmtDate(new Date()),
+          days: obj.days, favs: obj.favorites || [], memo: obj.memo || '',
+          plans: obj.plans || [], pool: obj.pool || []
+        }];
+      }
+      if (!trips || !trips.length) { alert('这个文件里没有旅行数据'); return; }
+      if (!confirm('导入 ' + trips.length + ' 个旅行？会覆盖这个房间里现有的旅行')) return;
+      if (!canEdit()) { tip('你没有编辑权限', 2200); return; }
+      doc.transact(function () {
+        ytrips.delete(0, ytrips.length);
+        ytrips.insert(0, trips);
+        if (obj.meta && obj.meta['currentTripId'] && trips.some(function (t) { return t.id === obj.meta['currentTripId']; })) {
+          ymeta.set('currentTripId', obj.meta['currentTripId']);
+        } else if (trips[0] && trips[0].id) {
+          ymeta.set('currentTripId', trips[0].id);
+        }
+      });
+      renderAll();
+      tip('已导入 ' + trips.length + ' 个旅行', 2600);
+    } catch (err) {
+      alert('导入失败：' + err.message);
+    }
+  };
+  reader.readAsText(f);
+  e.target.value = '';
+});
+
 // 从本机自动备份里恢复（数据被冲掉时用）
 document.getElementById('exportBtn').addEventListener('contextmenu', function (e) {
   e.preventDefault();
-  var key = 'trip-backup-auto-' + room;
+  var key = 'trip-backup-auto';
   var list = [];
   try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (err) { list = []; }
   if (!list.length) { alert('本机还没有自动备份'); return; }

@@ -1,2 +1,5 @@
 _serve.js
 index-backup.html
+_build/
+trip-backup.json
+dist/
