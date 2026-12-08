@@ -327,6 +327,14 @@
     background: #fff; border: 1px solid var(--border); border-radius: 8px;
     padding: 4px 10px; font-size: 12px; cursor: pointer; color: var(--text-sub);
   }
+  #pickModeBtn {
+    position: absolute; left: 10px; top: 10px; z-index: 500;
+    background: #fff; border: 1px solid var(--border); border-radius: 999px;
+    padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+    color: #374151; box-shadow: 0 2px 10px rgba(0,0,0,.15);
+  }
+  #pickModeBtn:hover { border-color: var(--green); color: var(--green-dark); }
+  #pickModeBtn.on { background: var(--green); border-color: var(--green); color: #fff; }
   .num-marker {
     border-radius: 50%; color: #fff; font-weight: 700;
     display: flex; align-items: center; justify-content: center;
@@ -611,6 +619,7 @@
       <div id="map"></div>
       <div id="mapHint">点地图任意位置 → 识别附近地点 → 加入总路线或某一天</div>
       <div id="mapPick" class="map-pick" style="display:none;"></div>
+      <button id="pickModeBtn" title="打开后点地图就能把那个地点加入行程">📍 点地图添加</button>
       <button id="mapGear">⚙️ 地图设置</button>
       <button id="panelToggle" title="搜索地点 / 收藏 / 常用链接">🔍 搜索 · 收藏 · 链接</button>
       <div id="mapSetup">
@@ -1273,7 +1282,8 @@ function loadAMap() {
           return;
         }
         if (!canEdit()) return;
-        // 点地图 → 识别附近地点，弹卡片让用户选加入方式
+        // 默认点地图只是看地图；只有打开了「📍 点地图添加」才弹选点框
+        if (!pickMode) { closePick(); return; }
         pickAt(e.lnglat.getLng(), e.lnglat.getLat());
       });
       map.on('moveend', function () {
@@ -1330,6 +1340,22 @@ document.getElementById('panelToggle').addEventListener('click', function () {
   this.textContent = open ? '🔍 搜索 · 收藏 · 链接' : '✕ 收起搜索面板';
   this.style.bottom = open ? '10px' : '274px';
 });
+// 「点地图添加」开关：默认关闭，点地图只移动地图，不会弹选点框
+function setPickMode(on) {
+  pickMode = !!on;
+  var b = document.getElementById('pickModeBtn');
+  if (!b) return;
+  b.classList.toggle('on', pickMode);
+  b.textContent = pickMode ? '✕ 退出选点' : '📍 点地图添加';
+  var m = document.getElementById('map');
+  if (m) m.style.cursor = pickMode ? 'crosshair' : '';
+  if (!pickMode) { closePick(); hideMapHint(); }
+  else { tip('选点已打开：点地图上的地点就能加入行程', 2600); }
+}
+document.getElementById('pickModeBtn').addEventListener('click', function (e) {
+  e.stopPropagation();
+  setPickMode(!pickMode);
+});
 document.getElementById('roomGo').addEventListener('click', function () {
   var v = document.getElementById('roomInput').value.trim();
   if (!v) return;
@@ -1349,6 +1375,8 @@ var pickPois = [];      // 附近候选地点
 var pickSel = 0;        // 当前选中第几个
 var pickAddress = '';   // 点击点的地址
 var pickArea = '';      // 省市区域
+var pickSeq = 0;        // 每次点击的序号，防止上一次的异步结果盖掉这一次
+var pickMode = false;   // 「点地图添加」开关：默认关，点地图不会弹框
 
 var pickMarker = null;
 function clearPickMarker() {
@@ -1359,6 +1387,7 @@ function closePick() {
   if (card) card.style.display = 'none';
   clearPickMarker();
   pickPoint = null;
+  pickSeq++;   // 让还在路上的旧请求作废，别把框又弹出来
 }
 
 function positionPickCard(lng, lat) {
@@ -1442,7 +1471,7 @@ function pickIsMajor(p) {
   if (/(火车站|高铁站|城际站|机场|客运站|汽车站|港口|码头)/.test(t) &&
       !/(公交|停车场|停车楼|进站口|出站口|检票口|候车室|出入口|取票|售票)/.test(t)) return true;
   if (/地铁站/.test(t) && !/(出入口|出口|入口)/.test(t)) return true;
-  if (/(购物中心|商场|大学|学院|医院|博物馆|体育馆|展览馆|会展中心|旅游景点|公园|广场|景区)/.test(t)) {
+  if (/(购物中心|商场|大学|学院|医院|博物馆|体育馆|展览馆|会展中心|旅游景点|公园|广场|景区|风景名胜|游乐场|动物园|植物园)/.test(t)) {
     // 祠堂、家庙、公祠这类小地方不自动列出来
     if (/(公祠|家庙|宗祠|祖祠|祠堂|古庙|土地庙|墓|墓碑|牌坊|古井|遗址|故居|纪念馆)$/.test(n)) return false;
     return true;
@@ -1504,12 +1533,27 @@ function pickIsStation(p) {
     !/(公交|停车场|停车楼|进站口|出站口|检票口|候车室|出入口|取票|售票)/.test(t);
 }
 
-// 点手指底下（150 米内）有没有地图上就标着的大地点（商场、景点、学校、医院等）
-// 例如点在万达广场上，就该是万达，而不是跳到 400 米外的“半岛广场站”
+// “地图上显眼、平时就画着名字”的那类大地点：
+// 购物中心（不含普通小商场）、景点、公园、大学、医院、博物馆等
+function pickIsStrongMajor(p) {
+  var t = String(p.type || '');
+  var n = String(p.name || '');
+  if (pickIsStation(p)) return false;
+  if (/购物中心/.test(t)) return true;
+  if (/(商场)/.test(t) && !/普通商场/.test(t)) return true;
+  if (/(风景名胜|旅游景点|公园|广场|景区|游乐场|动物园|植物园|大学|学院|医院|博物馆|体育馆|展览馆|会展中心)/.test(t)) {
+    if (/(公祠|家庙|宗祠|祖祠|祠堂|古庙|土地庙|墓|墓碑|牌坊|古井|遗址|故居|纪念馆)$/.test(n)) return false;
+    return true;
+  }
+  return false;
+}
+
+// 点手指正下方（60 米内）有没有地图上就标着的大地点（商场、景点、学校、医院等）
+// 只有“真的点在它身上”才让远处车站让位，点偏一点仍以车站为准
 function pickHasLocalMajor() {
   return pickPois.some(function (p) {
-    if (!p || pickIsStation(p)) return false;
-    return pickIsMajor(p) && (p.distance || 0) <= 150;
+    if (!p) return false;
+    return pickIsStrongMajor(p) && (p.distance || 0) <= 60;
   });
 }
 
@@ -1517,14 +1561,14 @@ function pickTier(p) {
   var t = String(p.type || '');
   var d = p.distance || 0;
   if (t === '点击位置') return 0.1; // 从点击地址里解析出来的主地点（如“天环Parc Central”）
-  // 车站/机场：很近（150 米内）肯定优先；远一点的车站，如果手指底下就是
-  // 一个正经的大地点（万达、商场、公园），就让位给这个地点
+  // 车站/机场：250 米内的车站/机场优先，因为地图上显眼的就是它；
+  // 只有手指正下方就是一栋大商场/景点时，才让位（比如点在万达广场楼上）
   if (pickIsStation(p)) {
-    if (d <= 150) return 0;
+    if (d <= 250) return 0;
     if (d <= 1200) return pickHasLocalMajor() ? 0.9 : 0;
   }
   // 手指底下的正经大地点（商场/景点/学校/医院等）
-  if (pickIsMajor(p) && d <= 150) return 0.2;
+  if (pickIsStrongMajor(p) && d <= 150) return 0.2;
   // 就在指点位置上的普通地点（连锁店/分店除外）
   if (d <= 60 && !pickIsJunk(p) && !/[（(][^）)]*店[）)]\s*$/.test(String(p.name || ''))) return 0.5;
   if (/地铁站/.test(t) && !/(出入口|出口|入口)/.test(t) && d <= 800) return 1;
@@ -1549,6 +1593,7 @@ function pickAt(lng, lat) {
   pickSel = 0;
   pickAddress = '';
   pickArea = '';
+  var seq = ++pickSeq;
   // 在点击处放一个红点，明确“我点的是这里”
   clearPickMarker();
   pickMarker = new AMap.Marker({
@@ -1564,7 +1609,7 @@ function pickAt(lng, lat) {
   var geo = new AMap.Geocoder({ radius: 1500, extensions: 'all' });
   var majorsP = searchNearbyMajors(lng, lat);
   geo.getAddress([lng, lat], function (status, result) {
-    if (!pickPoint) return;
+    if (!pickPoint || seq !== pickSeq) return;
     if (status !== 'complete' || !result.regeocode) {
       pickPois = [{ name: '这个位置', address: '', distance: 0, type: '', lat: lat, lng: lng }];
       renderPickCard();
@@ -1586,7 +1631,7 @@ function pickAt(lng, lat) {
     });
     // 合并“附近大站/机场/地铁/景点”，即使反编码列表里没有也能找到
     majorsP.then(function (majors) {
-      if (!pickPoint) return;
+      if (!pickPoint || seq !== pickSeq) return;
       var seen = {};
       pickPois.forEach(function (p) { seen[p.name] = 1; });
       majors.forEach(function (m) {
@@ -1789,6 +1834,7 @@ function renderPickCard() {
     var t = addStop(stop, target);
     if (t === null) return;
     closePick();
+    setPickMode(false);
     activeTab = 'trip';
     if (t === -1) { selDay = -1; renderAll(); tip('「' + poi.name + '」已加入总路线'); }
     else { selDay = t; renderAll(); tip('「' + poi.name + '」已加入第 ' + (t + 1) + ' 天'); }
@@ -1966,7 +2012,8 @@ function renderOverviewMap(pool, days) {
     var mk = new AMap.Marker({
       position: [stop.lng, stop.lat],
       content: '<div class="num-marker" style="background:#ff4d94">' + (i + 1) + '</div>',
-      anchor: 'center'
+      anchor: 'center',
+      bubble: false
     });
     mk.setMap(map);
     mk.on('click', function () {
@@ -2009,7 +2056,8 @@ function renderMap() {
     var mk = new AMap.Marker({
       position: [stop.lng, stop.lat],
       content: '<div class="num-marker" style="background:' + (MARKER_COLORS[stop.type] || '#00bfa5') + '">' + (i + 1) + '</div>',
-      anchor: 'center'
+      anchor: 'center',
+      bubble: false
     });
     mk.setMap(map);
     mk.on('click', function () {
