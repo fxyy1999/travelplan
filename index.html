@@ -473,6 +473,24 @@
   .exp-sum .es-line { font-size: 13px; padding: 3px 0; }
   .exp-sum .es-line.owe { color: #b91c1c; }
   .exp-sum .es-line.recv { color: var(--green-dark); }
+  .exp-extra {
+    display: flex; align-items: center; gap: 8px;
+    background: #fff; border: 1px solid var(--border); border-radius: 10px;
+    padding: 8px 10px; margin-bottom: 6px;
+  }
+  .exp-extra.pending { border-style: dashed; background: #fffdf6; }
+  .exp-extra .ee-main { flex: 1; min-width: 0; }
+  .exp-extra .ee-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .exp-extra .ee-sub { font-size: 11px; color: var(--text-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .exp-extra .ee-amt { font-size: 14px; font-weight: 700; color: #b91c1c; white-space: nowrap; }
+  .exp-extra.pending .ee-amt { color: #9a6700; }
+  .exp-extra .ee-badge { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: #fff4d6; color: #9a6700; white-space: nowrap; }
+  .exp-extra .ee-badge.paid { background: var(--green-light); color: var(--green-dark); }
+  .exp-extra button {
+    border: 1px solid var(--border); background: #fff; color: var(--text-sub);
+    border-radius: 6px; font-size: 11px; padding: 3px 7px; cursor: pointer; white-space: nowrap;
+  }
+  .exp-extra button:hover { border-color: var(--green); color: var(--green-dark); }
 
   /* ===== 总路线（总览） ===== */
   .ov-sec-title {
@@ -705,6 +723,34 @@
       <button class="m-cancel" data-close>取消</button>
       <button class="m-ok" id="pAddFav">加入行程＋收藏</button>
       <button class="m-ok" id="pOk">加入行程</button>
+    </div>
+  </div>
+</div>
+
+<!-- 记一笔费用弹窗 -->
+<div class="modal-mask" id="modalExpense">
+  <div class="modal">
+    <h3 id="eeTitle">🧾 记一笔费用</h3>
+    <div class="m-sub">还没买、还没付的也可以先记下来，标成「未购买」就不会计入已付和结算</div>
+    <div class="m-field"><label>项目 *</label><input id="eeName" placeholder="如：机票 杭州⇄揭阳往返（2人）"></div>
+    <div class="m-row2">
+      <div class="m-field"><label>金额（元）</label><input id="eeAmount" type="number" step="0.01" placeholder="如 1717.8"></div>
+      <div class="m-field"><label>状态</label>
+        <select id="eeState">
+          <option value="pending">未购买 / 未付</option>
+          <option value="paid">已付</option>
+        </select>
+      </div>
+    </div>
+    <div class="m-field"><label>谁支付的</label><select id="eePayer"></select></div>
+    <div class="m-field">
+      <label>这笔钱分给谁（不选 = 全部人）</label>
+      <div id="eePeople" style="display:flex;gap:14px;flex-wrap:wrap"></div>
+    </div>
+    <div class="m-field"><label>备注</label><input id="eeNote" placeholder="如：春秋 12-12 去 / 12-16 回"></div>
+    <div class="m-btns">
+      <button class="m-cancel" data-close>取消</button>
+      <button class="m-ok" id="eeOk">保存</button>
     </div>
   </div>
 </div>
@@ -3429,17 +3475,113 @@ function renderCompare() {
 }
 
 // ==================== 费用分账 ====================
+function getExtras() {
+  var trip = getCurrentTrip();
+  return (trip && trip.extras) ? trip.extras : [];
+}
+// 这趟旅行一起分摊费用的人（默认全部账号）
+function getSplitMembers() {
+  var trip = getCurrentTrip();
+  var list = (trip && trip.splitMembers) ? trip.splitMembers : [];
+  var valid = list.filter(function (m) { return MEMBERS.indexOf(m) >= 0; });
+  return valid.length ? valid : MEMBERS.slice();
+}
+function setSplitMembers(list) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  var trip = getCurrentTrip();
+  if (!trip) return;
+  trip.splitMembers = list;
+  updateCurrentTrip(trip);
+  renderAll();
+}
+function setExtras(list) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  var trip = getCurrentTrip();
+  if (!trip) return;
+  trip.extras = list;
+  updateCurrentTrip(trip);
+  renderAll();
+}
+
+var expenseEditIdx = -1;
+function openExpenseModal(idx) {
+  if (!canEdit()) { tip('你没有编辑权限', 2000); return; }
+  expenseEditIdx = (typeof idx === 'number') ? idx : -1;
+  var x = expenseEditIdx >= 0 ? getExtras()[expenseEditIdx] : null;
+  document.getElementById('eeTitle').textContent = x ? '🧾 修改费用' : '🧾 记一笔费用';
+  document.getElementById('eeName').value = x ? x.name : '';
+  document.getElementById('eeAmount').value = (x && x.amount != null) ? x.amount : '';
+  document.getElementById('eeState').value = (x && x.state === 'paid') ? 'paid' : 'pending';
+  document.getElementById('eeNote').value = x ? (x.note || '') : '';
+
+  var payer = document.getElementById('eePayer');
+  payer.innerHTML = '';
+  var o0 = document.createElement('option');
+  o0.value = ''; o0.textContent = '未定 / 还没付';
+  payer.appendChild(o0);
+  MEMBERS.forEach(function (m) {
+    var o = document.createElement('option');
+    o.value = m; o.textContent = m;
+    payer.appendChild(o);
+  });
+  payer.value = (x && x.payer) ? x.payer : '';
+
+  var ppl = document.getElementById('eePeople');
+  ppl.innerHTML = '';
+  var chosen = (x && x.people && x.people.length) ? x.people : [];
+  getSplitMembers().forEach(function (m) {
+    var lab = document.createElement('label');
+    lab.className = 'chk';
+    var cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.value = m;
+    cb.checked = chosen.indexOf(m) >= 0;
+    lab.appendChild(cb);
+    lab.appendChild(document.createTextNode(m));
+    ppl.appendChild(lab);
+  });
+  openModal('modalExpense');
+  setTimeout(function () {
+    var n = document.getElementById('eeName');
+    if (n) n.focus();
+  }, 60);
+}
+
+document.getElementById('eeOk').addEventListener('click', function () {
+  var name = document.getElementById('eeName').value.trim();
+  var amount = Number(document.getElementById('eeAmount').value);
+  if (!name) { alert('填一下项目名称'); return; }
+  if (!isFinite(amount) || amount < 0) { alert('金额填个数字'); return; }
+  var people = Array.prototype.slice.call(document.querySelectorAll('#eePeople input:checked'))
+    .map(function (c) { return c.value; });
+  var old = expenseEditIdx >= 0 ? (getExtras()[expenseEditIdx] || {}) : {};
+  var item = {
+    id: old.id || uid(),
+    name: name,
+    amount: amount,
+    state: document.getElementById('eeState').value === 'paid' ? 'paid' : 'pending',
+    payer: document.getElementById('eePayer').value,
+    people: people,
+    note: document.getElementById('eeNote').value.trim()
+  };
+  var list = getExtras().slice();
+  if (expenseEditIdx >= 0 && list[expenseEditIdx]) list[expenseEditIdx] = item;
+  else list.push(item);
+  document.getElementById('modalExpense').style.display = 'none';
+  expenseEditIdx = -1;
+  setExtras(list);
+});
+
 function renderExpense() {
-  var items = [];
   var days = getDays();
+  var autoItems = [];
   days.forEach(function (d) {
     d.stops.forEach(function (s, si) {
       if (s.price != null && s.price !== '') {
-        items.push({ label: s.name, amount: Number(s.price), payer: s.paidBy || '' });
+        autoItems.push({ label: s.name, amount: Number(s.price), payer: s.paidBy || '' });
       }
       if (s.transport && s.transport.cost != null) {
         var next = d.stops[si + 1];
-        items.push({
+        autoItems.push({
           label: '交通 ' + s.name + ' → ' + (next ? next.name : '?') + '（' + modeName(s.transport.mode) + '）',
           amount: Number(s.transport.cost),
           payer: s.transport.paidBy || ''
@@ -3447,47 +3589,182 @@ function renderExpense() {
       }
     });
     if (d.hotel && d.hotel.price !== '' && d.hotel.price != null) {
-      items.push({ label: '住宿 ' + d.hotel.name, amount: Number(d.hotel.price), payer: d.hotel.paidBy || '' });
+      autoItems.push({ label: '住宿 ' + d.hotel.name, amount: Number(d.hotel.price), payer: d.hotel.paidBy || '' });
     }
   });
 
-  if (!items.length) {
-    contentArea.innerHTML = '<div style="color:#9ca3af;padding:30px;text-align:center">还没有记录费用<br>给站点/交通/住宿填上「费用 + 支付人」后，这里自动汇总</div>';
-    return;
+  var extras = getExtras();
+
+  // ===== 手记费用（没买也能先记） =====
+  var h1 = document.createElement('div');
+  h1.className = 'ov-sec-title';
+  h1.innerHTML = '🧾 手记费用 <span class="cnt">没买、没付都可以先记；标「未购买」不会算进已付</span><span class="line"></span>';
+  contentArea.appendChild(h1);
+
+  var bAdd = document.createElement('button');
+  bAdd.className = 'primary';
+  bAdd.style.marginBottom = '10px';
+  bAdd.textContent = '＋ 记一笔';
+  bAdd.addEventListener('click', function () { openExpenseModal(-1); });
+  contentArea.appendChild(bAdd);
+
+  // 这趟一起分摊的人（默认全部账号）
+  var members = getSplitMembers();
+  var mrow = document.createElement('div');
+  mrow.style.cssText = 'display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;margin:0 0 10px;color:#374151;';
+  var mlab = document.createElement('span');
+  mlab.textContent = '这趟一起分摊的人：';
+  mrow.appendChild(mlab);
+  MEMBERS.forEach(function (m) {
+    var lab = document.createElement('label');
+    lab.className = 'chk';
+    lab.style.cssText = 'display:inline-flex;align-items:center;gap:4px;cursor:pointer;';
+    var cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = m;
+    cb.checked = members.indexOf(m) >= 0;
+    cb.addEventListener('change', function () {
+      var picked = Array.prototype.slice.call(mrow.querySelectorAll('input:checked'))
+        .map(function (c) { return c.value; });
+      if (!picked.length) { tip('至少要留一个人', 1800); cb.checked = true; return; }
+      setSplitMembers(picked);
+    });
+    lab.appendChild(cb);
+    lab.appendChild(document.createTextNode(m));
+    mrow.appendChild(lab);
+  });
+  contentArea.appendChild(mrow);
+
+  if (!extras.length) {
+    var ph = document.createElement('div');
+    ph.className = 'pool-empty';
+    ph.textContent = '还没记费用。点「＋ 记一笔」把机票、酒店、门票先记下来，买了再改成「已付」。';
+    contentArea.appendChild(ph);
+  } else {
+    extras.forEach(function (x, i) {
+      var row = document.createElement('div');
+      row.className = 'exp-extra' + (x.state === 'paid' ? '' : ' pending');
+
+      var main = document.createElement('div');
+      main.className = 'ee-main';
+      var nm = document.createElement('div');
+      nm.className = 'ee-name';
+      nm.textContent = x.name;
+      main.appendChild(nm);
+      var sub = document.createElement('div');
+      sub.className = 'ee-sub';
+      var who = (x.people && x.people.length) ? x.people.join('、') : '全部人';
+      var bits = [x.state === 'paid' ? '已付' : '未购买 / 未付'];
+      if (x.payer) bits.push('支付人 ' + x.payer);
+      bits.push('分给 ' + who);
+      var pplCount = (x.people && x.people.length) ? x.people.length : getSplitMembers().length;
+      if (pplCount > 1) bits.push('人均 ¥' + (Math.round(Number(x.amount) / pplCount * 100) / 100));
+      if (x.note) bits.push(x.note);
+      sub.textContent = bits.join(' · ');
+      sub.title = sub.textContent;
+      main.appendChild(sub);
+      row.appendChild(main);
+
+      var amt = document.createElement('div');
+      amt.className = 'ee-amt';
+      amt.textContent = '¥' + (Math.round(Number(x.amount) * 100) / 100);
+      row.appendChild(amt);
+
+      var st = document.createElement('button');
+      st.textContent = x.state === 'paid' ? '改回未付' : '标为已付';
+      st.addEventListener('click', function () {
+        var list = getExtras().slice();
+        if (!list[i]) return;
+        list[i].state = list[i].state === 'paid' ? 'pending' : 'paid';
+        setExtras(list);
+      });
+      row.appendChild(st);
+
+      var ed = document.createElement('button');
+      ed.textContent = '改';
+      ed.addEventListener('click', function () { openExpenseModal(i); });
+      row.appendChild(ed);
+
+      var del = document.createElement('button');
+      del.textContent = '✕';
+      del.title = '删掉这笔';
+      del.addEventListener('click', function () {
+        if (!confirm('删掉「' + x.name + '」这笔费用？')) return;
+        var list = getExtras().slice();
+        list.splice(i, 1);
+        setExtras(list);
+      });
+      row.appendChild(del);
+
+      contentArea.appendChild(row);
+    });
   }
 
-  var total = 0;
-  var paidMap = {};
-  items.forEach(function (it) {
-    total += it.amount;
-    if (it.payer) paidMap[it.payer] = (paidMap[it.payer] || 0) + it.amount;
-  });
-  var share = total / MEMBERS.length;
+  // ===== 从行程自动汇总 =====
+  if (autoItems.length) {
+    var h2 = document.createElement('div');
+    h2.className = 'ov-sec-title';
+    h2.innerHTML = '📋 从行程自动汇总 <span class="cnt">站点/交通/住宿里填过的费用</span><span class="line"></span>';
+    contentArea.appendChild(h2);
 
-  var table = document.createElement('table');
-  table.className = 'exp-table';
-  var html = '<tr><th>项目</th><th style="width:70px">金额</th><th style="width:90px">支付人</th></tr>';
-  items.forEach(function (it) {
-    html += '<tr><td>' + it.label + '</td><td class="num">¥' + it.amount + '</td><td>' + (it.payer || '未指定') + '</td></tr>';
+    var table = document.createElement('table');
+    table.className = 'exp-table';
+    var html = '<tr><th>项目</th><th style="width:70px">金额</th><th style="width:90px">支付人</th></tr>';
+    autoItems.forEach(function (it) {
+      html += '<tr><td>' + it.label + '</td><td class="num">¥' + it.amount + '</td><td>' + (it.payer || '未指定') + '</td></tr>';
+    });
+    table.innerHTML = html;
+    contentArea.appendChild(table);
+  }
+
+  if (!extras.length && !autoItems.length) return;
+
+  // ===== 结算 =====
+  var paidTotal = 0, pendingTotal = 0;
+  var paidMap = {}, owedMap = {};
+  members.forEach(function (m) { paidMap[m] = 0; owedMap[m] = 0; });
+
+  function addPaid(amount, payer, people) {
+    var ppl = (people && people.length ? people : members).filter(function (m) { return members.indexOf(m) >= 0; });
+    if (!ppl.length) ppl = members.slice();
+    var per = amount / ppl.length;
+    ppl.forEach(function (m) { owedMap[m] = (owedMap[m] || 0) + per; });
+    if (payer && paidMap[payer] != null) paidMap[payer] += amount;
+  }
+
+  autoItems.forEach(function (it) {
+    paidTotal += it.amount;
+    addPaid(it.amount, it.payer, members);
   });
-  table.innerHTML = html;
-  contentArea.appendChild(table);
+  extras.forEach(function (x) {
+    var amt = Number(x.amount) || 0;
+    if (x.state === 'paid') {
+      paidTotal += amt;
+      addPaid(amt, x.payer, x.people);
+    } else {
+      pendingTotal += amt;
+    }
+  });
 
   var sum = document.createElement('div');
   sum.className = 'exp-sum';
   var lines = [];
-  lines.push('<div class="es-line">💰 总费用：<b>¥' + total.toFixed(0) + '</b> · 人均：<b>¥' + share.toFixed(0) + '</b>（' + MEMBERS.length + ' 人均摊）</div>');
+  lines.push('<div class="es-line">💰 已付合计：<b>¥' + (Math.round(paidTotal * 100) / 100) + '</b>' +
+    (pendingTotal > 0 ? ' · 待付 <b>¥' + (Math.round(pendingTotal * 100) / 100) + '</b>' : '') + '</div>');
   MEMBERS.forEach(function (m) {
+    if (members.indexOf(m) < 0) return;
     var paid = paidMap[m] || 0;
-    var diff = paid - share;
+    var owed = owedMap[m] || 0;
+    var diff = paid - owed;
     var cls = diff >= 0 ? 'recv' : 'owe';
-    lines.push('<div class="es-line ' + cls + '">' + m + '：已付 ¥' + paid.toFixed(0) +
-      '（' + (diff >= 0 ? '多付' : '少付') + ' ¥' + Math.abs(diff).toFixed(0) + '）</div>');
+    lines.push('<div class="es-line ' + cls + '">' + m + '：已付 ¥' + (Math.round(paid * 100) / 100) +
+      ' · 应摊 ¥' + (Math.round(owed * 100) / 100) +
+      '（' + (Math.abs(diff) < 0.01 ? '持平' : (diff > 0 ? '多付' : '少付') + ' ¥' + (Math.round(Math.abs(diff) * 100) / 100)) + '）</div>');
   });
 
   var debtors = [], creditors = [];
-  MEMBERS.forEach(function (m) {
-    var bal = (paidMap[m] || 0) - share;
+  members.forEach(function (m) {
+    var bal = (paidMap[m] || 0) - (owedMap[m] || 0);
     if (bal > 0.01) creditors.push({ name: m, amt: bal });
     else if (bal < -0.01) debtors.push({ name: m, amt: -bal });
   });
@@ -3496,7 +3773,7 @@ function renderExpense() {
   var i = 0, j = 0;
   while (i < debtors.length && j < creditors.length) {
     var pay = Math.min(debtors[i].amt, creditors[j].amt);
-    lines.push('<div class="es-line owe">👉 ' + debtors[i].name + ' 应付给 ' + creditors[j].name + ' ¥' + pay.toFixed(0) + '</div>');
+    lines.push('<div class="es-line owe">👉 ' + debtors[i].name + ' 应付给 ' + creditors[j].name + ' ¥' + (Math.round(pay * 100) / 100) + '</div>');
     debtors[i].amt -= pay; creditors[j].amt -= pay;
     if (debtors[i].amt <= 0.01) i++;
     if (creditors[j].amt <= 0.01) j++;
