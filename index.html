@@ -1497,12 +1497,35 @@ function mapDistance(lng1, lat1, lng2, lat2) {
   return Math.round(2 * R * Math.asin(Math.sqrt(a)));
 }
 
+// 是不是车站/机场这类交通枢纽（不算里面的停车场、出入口）
+function pickIsStation(p) {
+  var t = String(p.type || '');
+  return /(火车站|高铁站|城际站|机场|客运站|港口|码头)/.test(t) &&
+    !/(公交|停车场|停车楼|进站口|出站口|检票口|候车室|出入口|取票|售票)/.test(t);
+}
+
+// 点手指底下（150 米内）有没有地图上就标着的大地点（商场、景点、学校、医院等）
+// 例如点在万达广场上，就该是万达，而不是跳到 400 米外的“半岛广场站”
+function pickHasLocalMajor() {
+  return pickPois.some(function (p) {
+    if (!p || pickIsStation(p)) return false;
+    return pickIsMajor(p) && (p.distance || 0) <= 150;
+  });
+}
+
 function pickTier(p) {
   var t = String(p.type || '');
   var d = p.distance || 0;
-  if (t === '点击位置') return 0.4; // 从点击地址里解析出来的主地点（如“天环Parc Central”）
-  if (/(火车站|高铁站|机场|客运站|港口|码头)/.test(t) && !/(进站口|出站口|检票口|候车室|停车场|出入口|取票|售票)/.test(t) && d <= 1200) return 0;
-  // 就在指点位置上的正经地点，优先显示它自己（连锁店/分店除外）
+  if (t === '点击位置') return 0.1; // 从点击地址里解析出来的主地点（如“天环Parc Central”）
+  // 车站/机场：很近（150 米内）肯定优先；远一点的车站，如果手指底下就是
+  // 一个正经的大地点（万达、商场、公园），就让位给这个地点
+  if (pickIsStation(p)) {
+    if (d <= 150) return 0;
+    if (d <= 1200) return pickHasLocalMajor() ? 0.9 : 0;
+  }
+  // 手指底下的正经大地点（商场/景点/学校/医院等）
+  if (pickIsMajor(p) && d <= 150) return 0.2;
+  // 就在指点位置上的普通地点（连锁店/分店除外）
   if (d <= 60 && !pickIsJunk(p) && !/[（(][^）)]*店[）)]\s*$/.test(String(p.name || ''))) return 0.5;
   if (/地铁站/.test(t) && !/(出入口|出口|入口)/.test(t) && d <= 800) return 1;
   if (/(风景名胜|公园广场|购物中心|商场|大学|医院|博物馆|体育馆|展览馆|会展中心|旅游景点)/.test(t) && d <= 600) return 2;
