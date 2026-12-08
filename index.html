@@ -1430,7 +1430,71 @@ function extractMainNameFromAddress(addr, pois) {
   if (!m) return '';
   var name = m[1].trim();
   if (!name || /^(号|栋|楼|层|室|单元|铺)$/.test(name)) return '';
+  // 公寓、综合楼、厂房、商铺这类小地点不配做默认结果
+  if (/(公寓|小区|花园|宿舍|综合楼|大楼|写字楼|厂房|仓库|商铺|档口|栋|单元|室|层|铺|车位|宿舍楼|居民楼)/.test(name)) return '';
   return name;
+}
+
+// 地图上“本来就有的常见地点”：车站、机场、地铁站、景点、商场、大学、医院等
+function pickIsMajor(p) {
+  var t = String(p.type || '');
+  var n = String(p.name || '');
+  if (/(火车站|高铁站|城际站|机场|客运站|汽车站|港口|码头)/.test(t) &&
+      !/(公交|停车场|停车楼|进站口|出站口|检票口|候车室|出入口|取票|售票)/.test(t)) return true;
+  if (/地铁站/.test(t) && !/(出入口|出口|入口)/.test(t)) return true;
+  if (/(购物中心|商场|大学|学院|医院|博物馆|体育馆|展览馆|会展中心|旅游景点|公园|广场|景区)/.test(t)) {
+    // 祠堂、家庙、公祠这类小地方不自动列出来
+    if (/(公祠|家庙|宗祠|祖祠|祠堂|古庙|土地庙|墓|墓碑|牌坊|古井|遗址|故居|纪念馆)$/.test(n)) return false;
+    return true;
+  }
+  if (/(火车站|高铁站|城际站|机场)$/.test(n) && /(交通|火车站|机场)/.test(t)) return true;
+  return false;
+}
+
+// 点击后额外搜一下附近的大站/机场，避免反编码没把它们列出来
+function searchNearbyMajors(lng, lat) {
+  if (!AMap.PlaceSearch) return Promise.resolve([]);
+  var kws = ['火车站', '机场', '地铁站', '景点'];
+  return Promise.all(kws.map(function (kw) {
+    return new Promise(function (resolve) {
+      try {
+        var ps = new AMap.PlaceSearch({ pageSize: 8 });
+        ps.searchNearBy(kw, [lng, lat], 3000, function (st, result) {
+          if (st === 'complete' && result && result.poiList && result.poiList.pois) {
+            resolve(result.poiList.pois);
+          } else {
+            resolve([]);
+          }
+        });
+      } catch (e) { resolve([]); }
+    });
+  })).then(function (lists) {
+    var out = [], seen = {};
+    lists.forEach(function (list) {
+      list.forEach(function (p) {
+        if (!p || !p.location) return;
+        var key = p.name + '@' + p.location.getLng().toFixed(4) + ',' + p.location.getLat().toFixed(4);
+        if (seen[key]) return;
+        seen[key] = 1;
+        out.push({
+          id: p.id, name: p.name,
+          address: (typeof p.address === 'string' ? p.address : ''),
+          distance: p.distance != null ? p.distance : mapDistance(lng, lat, p.location.getLng(), p.location.getLat()),
+          type: p.type || '',
+          lat: p.location.getLat(), lng: p.location.getLng()
+        });
+      });
+    });
+    return out;
+  });
+}
+
+function mapDistance(lng1, lat1, lng2, lat2) {
+  var R = 6371000, rad = Math.PI / 180;
+  var dLat = (lat2 - lat1) * rad, dLng = (lng2 - lng1) * rad;
+  var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return Math.round(2 * R * Math.asin(Math.sqrt(a)));
 }
 
 function pickTier(p) {
@@ -1450,6 +1514,8 @@ function pickScore(p) {
   var d = p.distance || 0;
   // 点击位置的地址里包含这个地名时，只给距离打个折（不因此把花木场之类的小地方提到车站前面）
   var effD = (pickAddress && p.name && pickAddress.indexOf(p.name) >= 0) ? d * 0.3 : d;
+  // 城际小站稍微让位给主火车站（如惠州站 vs 小金口城际站）
+  if (p.intercity || /城际/.test(String(p.name || '')) || /城际/.test(String(p.type || ''))) effD += 200;
   return pickTier(p) * 100000 + effD;
 }
 
@@ -1473,6 +1539,7 @@ function pickAt(lng, lat) {
   positionPickCard(lng, lat);
   if (!AMap.Geocoder) { card.innerHTML = '<div class="mp-loading">地图组件还没就绪，稍后再点一次</div>'; return; }
   var geo = new AMap.Geocoder({ radius: 1500, extensions: 'all' });
+  var majorsP = searchNearbyMajors(lng, lat);
   geo.getAddress([lng, lat], function (status, result) {
     if (!pickPoint) return;
     if (status !== 'complete' || !result.regeocode) {
@@ -1494,6 +1561,32 @@ function pickAt(lng, lat) {
         lng: p.location ? p.location.getLng() : lng
       };
     });
+    // 合并“附近大站/机场/地铁/景点”，即使反编码列表里没有也能找到
+    majorsP.then(function (majors) {
+      if (!pickPoint) return;
+      var seen = {};
+      pickPois.forEach(function (p) { seen[p.name] = 1; });
+      majors.forEach(function (m) {
+        if (seen[m.name]) {
+          // 同名但当前项可能只是“XX站停车场”，用大站坐标替换
+          if (pickIsMajor(m)) {
+            pickPois.forEach(function (p) {
+              if (p.name === m.name && !pickIsMajor(p)) {
+                p.type = m.type; p.lat = m.lat; p.lng = m.lng;
+              }
+            });
+          }
+          return;
+        }
+        seen[m.name] = 1;
+        pickPois.push(m);
+      });
+      finishPick(lng, lat, mainName);
+    });
+  });
+}
+
+function finishPick(lng, lat, mainName) {
     pickPois.sort(function (a, b) { return (a.distance || 0) - (b.distance || 0); });
     // 同一个车站/商场会有很多“B口/P2/检票口/分店”的结果，合并成一条主地点
     var groups = {}, order = [];
@@ -1521,6 +1614,7 @@ function pickAt(lng, lat) {
         address: best.address || pickAddress,
         distance: isFinite(minD) ? minD : best.distance,
         type: best.type || '',
+        intercity: /城际/.test(String(best.name || '')) || /城际/.test(String(best.type || '')),
         lat: best.lat, lng: best.lng
       };
     });
@@ -1540,11 +1634,25 @@ function pickAt(lng, lat) {
       if (pickPois.length <= 3) return true;
       return !/(自助|寄存|售票|取票|候车|休息室|检票|派出所|服务台|卫生间|便利店|ATM|充电|母婴|饮水|无障碍|停车场|停车楼|出入口|网约车场|接客区)/.test(p.name);
     });
+    // 只保留地图上本来就常见的“大地点”，小旅馆/工厂/店铺/公寓不自动出现
+    pickPois = pickPois.filter(pickIsMajor);
     // 重要地点（车站、机场、景点）排前面：距离 × 权重，而不是只按距离
     pickPois.sort(function (a, b) {
       return pickScore(a) - pickScore(b);
     });
     pickPois = pickPois.slice(0, 6);
+    // 如果地址里解析出的名字包含了附近的某个地点名（如“综合楼惠州南站”包含“惠州南站”），
+    // 以那个真实地点为准，避免冒出“综合楼XX站”这种地址碎片
+    if (mainName) {
+      var matched = null;
+      pickPois.forEach(function (p) {
+        var bn = pickBaseName(p.name);
+        if (bn && bn.length >= 2 && mainName.indexOf(bn) >= 0) {
+          if (!matched || bn.length > matched.length) matched = bn;
+        }
+      });
+      if (matched) mainName = matched;
+    }
     // 如果地址里直接说明了“这是什么地方”（比如天环Parc Central），放到第一项
     if (mainName) {
       var dup = pickPois.some(function (p) {
@@ -1557,13 +1665,12 @@ function pickAt(lng, lat) {
         });
       }
     }
-    // 始终保留“就是这里”这个精确点选项，避免附近没有合适 POI 时无从下手
+    // 始终保留“就选这个位置”这个精确点选项
     pickPois.push({
-      name: pickAddress ? '这里：' + pickAddress : '这里（地图点选的位置）',
+      name: '就选这个位置',
       address: pickAddress, distance: 0, type: '精确点选', lat: lat, lng: lng
     });
     renderPickCard();
-  });
 }
 
 function renderPickCard() {
@@ -1571,6 +1678,14 @@ function renderPickCard() {
   if (!card || !pickPois.length || !pickPoint) return;
   card.innerHTML = '';
   var poi = pickPois[pickSel] || pickPois[0];
+
+  // 关键：把红点自动吸附到选中地点的真实坐标，而不是停在随手点的位置
+  if (poi && poi.lat != null && pickMarker) {
+    try {
+      pickMarker.setPosition([poi.lng, poi.lat]);
+      positionPickCard(poi.lng, poi.lat);
+    } catch (e) {}
+  }
 
   var head = document.createElement('div');
   head.className = 'mp-head';
@@ -3829,7 +3944,6 @@ if (!currentUser || !ACCOUNTS[currentUser]) {
     startApp();
   }
 }
-
 </script>
 </body>
 </html>
